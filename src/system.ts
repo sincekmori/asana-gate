@@ -7,7 +7,6 @@ import {
 	access,
 	constants,
 	mkdir,
-	readdir,
 	readFile,
 	realpath,
 	rename,
@@ -52,11 +51,6 @@ async function readIfPresent(file: string): Promise<string | undefined> {
 		}
 		throw error;
 	}
-}
-
-/** The names in a directory, or none when it cannot be listed. */
-function readdirIfPresent(dir: string, options?: { recursive?: boolean }): Promise<string[]> {
-	return readdir(dir, options).catch(() => [] as string[]);
 }
 
 /** `path` with its symbolic links resolved, or as it is when it cannot be (nothing is there). */
@@ -247,10 +241,8 @@ export {
 	patchedJson,
 	privateDir,
 	privateFile,
-	readdirIfPresent,
 	readIfPresent,
 	realOf,
 	statIfPresent,
-	unwritable,
 	unwritableFile,
 };

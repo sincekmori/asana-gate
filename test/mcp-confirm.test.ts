@@ -11,7 +11,6 @@ import type { ToolResult } from "./helpers/mcp.ts";
 
 const POLICY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -34,7 +33,7 @@ interface Connected {
 
 /** A client whose person answers every confirmation with `answer`. */
 async function connect(answer: Answer): Promise<Connected> {
-	const { fake, gate } = await setupGate(POLICY);
+	const { fake, gate } = setupGate(POLICY);
 	const server = createAsanaGateServer(gate, { version: "0" });
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 	await server.connect(serverTransport);

@@ -11,25 +11,26 @@ import { referencesOf } from "../src/policy/references.ts";
 import { needsTaskChain } from "../src/policy/scope.ts";
 import { type Policy, PolicyError } from "../src/policy/types.ts";
 import { examplePolicy } from "./helpers/example-policy.ts";
-import { CONTEXT, WORLD } from "./helpers/world.ts";
+import { ME } from "./helpers/world.ts";
 
 const policy = examplePolicy;
 
 const compile = (rules: string): Policy =>
-	compilePolicy(parsePolicy(`version: 1\nworkspace: "1"\nrules:\n${rules}`), CONTEXT);
+	compilePolicy(parsePolicy(`version: 1\nrules:\n${rules}`), ME);
 
 const ruleText = (block: string): string =>
-	`version: 1\nworkspace: "1"\nrules:\n  - where: { project: "21" }\n    ${block}\n`;
+	`version: 1\nrules:\n  - where: { project: "21" }\n    ${block}\n`;
 
 /** Parses a policy whose one rule has the scope `where`. */
 const scoped = (where: string) => (): unknown =>
-	parsePolicy(`version: 1\nworkspace: "1"\nrules:\n  - where: ${where}\n    allow: [read]\n`);
+	parsePolicy(`version: 1\nrules:\n  - where: ${where}\n    allow: [read]\n`);
 
 describe("compilePolicy", () => {
-	it("governs the workspace it names, for the token's user", () => {
-		expect(policy.workspace).toBe("1");
-		expect(policy.workspaceName).toBe("Acme");
-		expect(policy.me).toStrictEqual(WORLD.me);
+	it("is compiled for the token's user, and names no workspace it would be bound to", () => {
+		expect(policy.me).toStrictEqual(ME);
+		expect(() => parsePolicy('version: 1\nworkspace: "1"\nrules: []\n')).toThrow(
+			'Unrecognized key: "workspace"',
+		);
 	});
 
 	it("splits allow/deny and ranks specificity", () => {
@@ -39,15 +40,15 @@ describe("compilePolicy", () => {
 			),
 		).toStrictEqual([
 			"0:allow:0.0",
-			"1:allow:1.0",
-			"2:allow:2.0",
-			"3:deny:3.0",
+			"1:allow:2.0",
+			"2:allow:3.0",
+			"3:deny:4.0",
 			"4:allow:0.1",
-			"5:allow:2.0",
-			"6:deny:2.0",
+			"5:allow:3.0",
+			"6:deny:3.0",
 			"7:allow:0.2",
-			"8:allow:1.0",
-			"9:allow:4.0",
+			"8:allow:2.0",
+			"9:allow:5.0",
 		]);
 		expect(needsTaskChain(policy)).toBe(true);
 	});
@@ -93,7 +94,7 @@ describe("naming objects", () => {
 		expect(scoped("{ project: 21 }")).toThrow(
 			'expected a gid in quotes, such as "1200000000000123"',
 		);
-		expect(() => parsePolicy("version: 1\nworkspace: Acme\nrules: []\n")).toThrow(PolicyError);
+		expect(scoped("{ workspace: Acme }")).toThrow("expected a gid in quotes");
 	});
 
 	it("refuses a name among the values of a member that names objects", () => {
@@ -198,16 +199,16 @@ describe("constraint values and member names", () => {
 
 describe("parsePolicy", () => {
 	it("rejects a rule without effect, another version and malformed YAML", () => {
-		expect(() =>
-			parsePolicy('version: 1\nworkspace: "1"\nrules:\n  - where: { project: "21" }\n'),
-		).toThrow(/allow/u);
-		expect(() => parsePolicy('version: 2\nworkspace: "1"\nrules: []\n')).toThrow(PolicyError);
+		expect(() => parsePolicy('version: 1\nrules:\n  - where: { project: "21" }\n')).toThrow(
+			/allow/u,
+		);
+		expect(() => parsePolicy("version: 2\nrules: []\n")).toThrow(PolicyError);
 		expect(() => parsePolicy("version: [1\n")).toThrow(/invalid YAML/u);
 	});
 
 	it("accepts a section without its project and lists of gids", () => {
 		const file = parsePolicy(
-			'version: 1\nworkspace: "1"\nrules:\n  - where: { section: "32", project: ["21", "22"] }\n    allow: [read]\n',
+			'version: 1\nrules:\n  - where: { section: "32", project: ["21", "22"] }\n    allow: [read]\n',
 		);
 		expect(file.rules[0]?.where?.project).toStrictEqual(["21", "22"]);
 	});

@@ -258,6 +258,7 @@ function askFor(
 export {
 	askFor,
 	checkable,
+	cut,
 	fieldsOf,
 	parseOptFields,
 	parseSelection,

@@ -6,7 +6,7 @@ import type { OperationId } from "../catalog/operations.gen.ts";
 import type { Action, Resource } from "../catalog/resources.ts";
 import { type Facts, isVisible, workspaceFacts } from "../policy/evaluate.ts";
 import type { Policy } from "../policy/types.ts";
-import { badRequest, notFound } from "./errors.ts";
+import { badRequest, missingInput, notFound } from "./errors.ts";
 import { type FactsLoader, type Loaded, readOperationOf } from "./facts.ts";
 import { type AsanaObject, gidOf, gidsOf, isObject } from "./objects.ts";
 import { parseOptFields, type Selection } from "./selection.ts";
@@ -21,19 +21,19 @@ interface Target {
 	readonly object?: AsanaObject;
 }
 
+/** Where a request starts that names no workspace: above them all. No object, so nothing hides it, and only the rules that name no workspace cover what is asked of it. */
+const ANYWHERE: Target = { type: "workspace", gid: "*", facts: workspaceFacts() };
+
 /** One authorization requirement of a request. */
 interface Check {
 	readonly target: Target;
-	/** Actions that must all be allowed on the target (its visibility is always required). */
+	/** Actions that must all be allowed on the target (its visibility is always required, but for {@link ANYWHERE}). */
 	readonly actions: readonly Action[];
 	/** Body keys to validate against the policy's field allowlist for `<resource>:update`. */
 	readonly fields?: { readonly resource: Resource; readonly keys: readonly string[] };
 	/** In a batch, the index of the action the check belongs to (refusals name it; limits count each action). */
 	readonly unit?: number;
-	/**
-	 * Actions whose `limit` and `confirm` apply to the request although their
-	 * permission is decided per item (the reads of a filtered list).
-	 */
+	/** Actions whose `limit` and `confirm` apply to the request although their permission is decided per item (the reads of a filtered list). */
 	readonly counted?: readonly Action[];
 }
 
@@ -53,6 +53,8 @@ type ResponsePlan =
 			readonly kind: "item";
 			readonly type: Resource;
 			readonly facts?: Facts;
+			/** The facts of what the request is made on, whose workspaces an object that tells none of its own is in. */
+			readonly within?: Facts;
 			readonly verify?: boolean;
 			readonly loaded?: AsanaObject;
 			/** The fields kept, which the object is cut back to once checked (the gate asked for more). */
@@ -69,6 +71,8 @@ type ResponsePlan =
 			readonly kind: "list";
 			readonly type: Resource | "mixed";
 			readonly facts?: Facts;
+			/** The facts of what the list is of, whose workspaces an item that tells none of its own (a custom field) is in. */
+			readonly within?: Facts;
 			readonly expect?: readonly Resource[];
 			readonly selection?: Selection;
 	  }
@@ -149,7 +153,7 @@ interface PlanContext extends PlanInputs {
 	read(type: Resource, gid: string | undefined): Promise<Read>;
 	/** Loads a target whose type is unknown, trying `types` in order; the same 404 when none exists and when it is hidden. */
 	probe(gid: string | undefined, types: readonly Resource[]): Promise<Target>;
-	/** The governed workspace as a target; 404 when `gid` names another workspace. */
+	/** The workspace a request names, as a target (404 when it is none of the token's or the policy hides it); {@link ANYWHERE} when it names none. */
 	workspace(gid?: string): Target;
 	/** A gid from the body, given as a string or a `{ gid }` object. */
 	bodyGid(field: string): string | undefined;
@@ -170,7 +174,10 @@ interface PlanContext extends PlanInputs {
 	readonly violations: readonly ShapeViolation[];
 	/** Plans another operation with this context's policy and loader (used by the Batch API). */
 	planSub(
-		inputs: Pick<PlanContextInputs, "operationId" | "spec" | "params" | "query" | "body" | "unit">,
+		inputs: Pick<
+			PlanContextInputs,
+			"operationId" | "spec" | "params" | "query" | "body" | "unit" | "within"
+		>,
 	): Promise<Plan>;
 }
 
@@ -182,12 +189,14 @@ interface PlanContextInputs extends PlanInputs {
 	readonly violations?: ShapeViolation[];
 	/** For a sub-request of a batch, the index of its action. */
 	readonly unit?: number;
+	/** For a request planned inside another, the workspace it is in when it names none: that of the object it is made on. */
+	readonly within?: string;
 }
 
 /** The gid a request names for a target of `type`; 400 when it names none. */
 function given(type: string, gid: string | undefined): string {
 	if (gid === undefined || gid === "") {
-		throw badRequest(`${type}: Missing input`);
+		throw missingInput(type);
 	}
 	return gid;
 }
@@ -197,21 +206,17 @@ function createPlanContext(inputs: PlanContextInputs): PlanContext {
 	const { planner, violations: shared, unit, ...request } = inputs;
 	const { policy, loader } = request;
 	const violations = shared ?? [];
-	/** The target `loaded` is, when the policy lets the request see it; 404 otherwise. */
-	const visible = (type: Resource, gid: string, loaded: Loaded | undefined): Target => {
-		if (loaded === undefined || !isVisible(policy, loaded.facts, type)) {
-			throw notFound(type, gid);
+	/** The target `loaded` is, when the policy lets the request see it; 404, as a `label`, otherwise. */
+	const visible = (label: string, gid: string, loaded: Loaded | undefined): Target => {
+		if (loaded === undefined || !isVisible(policy, loaded.facts, loaded.type)) {
+			throw notFound(label, gid);
 		}
-		return { type, gid, facts: loaded.facts, object: loaded.object };
+		return { type: loaded.type, gid, facts: loaded.facts, object: loaded.object };
 	};
 	const probe = async (gid: string | undefined, types: readonly Resource[]): Promise<Target> => {
 		const label = types[0] ?? "object";
 		const named = given(label, gid);
-		const loaded = await loader.probe(named, types);
-		if (loaded === undefined || !isVisible(policy, loaded.facts, loaded.type)) {
-			throw notFound(label, named);
-		}
-		return { type: loaded.type, gid: named, facts: loaded.facts, object: loaded.object };
+		return visible(label, named, await loader.probe(named, types));
 	};
 	return {
 		...request,
@@ -232,11 +237,8 @@ function createPlanContext(inputs: PlanContextInputs): PlanContext {
 			return { target, answer: { body, ...(placement && { placement }) } };
 		},
 		probe,
-		workspace(gid): Target {
-			if (gid !== undefined && gid !== policy.workspace) {
-				throw notFound("workspace", gid);
-			}
-			return { type: "workspace", gid: policy.workspace, facts: workspaceFacts(policy.workspace) };
+		workspace(gid = inputs.within): Target {
+			return gid === undefined ? ANYWHERE : visible("workspace", gid, loader.workspace(gid));
 		},
 		bodyGid(field): string | undefined {
 			return gidOf(request.body[field]);
@@ -285,7 +287,7 @@ function dataOf(body: unknown): Record<string, unknown> {
 	return body.data;
 }
 
-export { createPlanContext, dataOf };
+export { ANYWHERE, createPlanContext, dataOf };
 export type {
 	Check,
 	Plan,

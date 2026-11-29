@@ -21,9 +21,9 @@ import { createContext } from "./session.ts";
 const USAGE = `Usage: asana-gate check [options]
 
 Validate the settings and the policy: the token works, every object the
-rules name by gid exists in the workspace, every custom field can hold the
-values written for it, and the log directory can be written. Problems make
-the command fail (exit code 1); warnings do not.
+rules name by gid exists where the rule says, every custom field can hold
+the values written for it, and the log directory can be written. Problems
+make the command fail (exit code 1); warnings do not.
 
 Options:
 ${usageRows(COMMON_OPTIONS)}`;
@@ -62,13 +62,13 @@ function describeActions(rule: CompiledRule): string {
 }
 
 function describeRule(policy: Policy, rule: CompiledRule): string {
-	const where = rule.raw.where === undefined ? "workspace" : JSON.stringify(rule.raw.where);
+	const where = rule.raw.where === undefined ? "(none)" : JSON.stringify(rule.raw.where);
 	const shown =
 		rule.constraints === undefined ? describeActions(rule) : describeConstraints(rule.constraints);
 	return `  ${ruleLabel(policy, rule)} ${rule.effect.padEnd(5)} level ${rule.specificity.level}.${rule.specificity.cross}  where ${where}\n           ${shown}`;
 }
 
-/** A policy that cannot hold, such as one for a workspace Asana does not show, is a problem `check` reports (exit 1), not a usage error. */
+/** A policy that cannot hold, such as one that does not compile, is a problem `check` reports (exit 1), not a usage error. */
 function unloadable(error: unknown): undefined {
 	if (!(error instanceof PolicyError)) {
 		throw error;
@@ -91,17 +91,20 @@ async function runCheck(argv: readonly string[], version: string): Promise<numbe
 	const { settings, projectDir } = context.loaded;
 	const loader = new FactsLoader({ client: context.client, policy, logger: context.logger });
 	const [references, environment, agent] = await Promise.all([
-		auditReferences({ policy, loader, client: context.client }),
+		auditReferences({ policy, loader }),
 		auditEnvironment(context),
 		projectDir === undefined ? [] : auditAgentFiles(projectDir, version),
 	]);
 	console.log(`policy:     ${settings.policy ?? "?"}`);
 	for (const layer of policy.layers) {
-		if (layer.otherWorkspace === undefined && layer.file !== settings.policy) {
+		if (layer.file !== settings.policy) {
 			console.log(`bounded by: ${layer.file} (${layer.role} policy)`);
 		}
 	}
-	console.log(`workspace:  ${policy.workspaceName} (${policy.workspace})`);
+	const workspaces = policy.me.workspaces.map(
+		(workspace) => `${workspace.name} (${workspace.gid})`,
+	);
+	console.log(`workspaces: ${workspaces.join(", ")}`);
 	console.log(`token:      ${describeUser(policy.me)} from ${context.token.source}`);
 	console.log(`log:        ${context.log.file ?? "stderr only"}`);
 	console.log(`rules:      ${policy.rules.length} compiled statements`);

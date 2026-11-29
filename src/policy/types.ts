@@ -11,26 +11,27 @@ class PolicyError extends Error {
 }
 
 /**
- * How specific a rule's scope is. `level` is the hierarchy level
- * (workspace 0, team/portfolio/unhomed 1, project 2, section 3, subtree 4,
- * task 5); `cross` counts the cross-cutting predicates (tag, assignee,
- * custom field) that narrow it further. Compared lexicographically.
+ * How specific a rule's scope is. `level` is the hierarchy level (0 for a
+ * scope that names none: everything the token reaches; workspace 1,
+ * team/portfolio/unhomed 2, project 3, section 4, subtree 5, task 6);
+ * `cross` counts the cross-cutting predicates (tag, assignee, custom field)
+ * that narrow it further. Compared lexicographically.
  */
 interface Specificity {
 	readonly level: number;
 	readonly cross: number;
 }
 
-/** Hierarchy levels of the `where` axes. */
+/** Hierarchy levels of the `where` axes; a scope that names none is at level 0, above every workspace. */
 const LEVELS = {
-	workspace: 0,
-	team: 1,
-	portfolio: 1,
-	unhomed: 1,
-	project: 2,
-	section: 3,
-	subtree: 4,
-	task: 5,
+	workspace: 1,
+	team: 2,
+	portfolio: 2,
+	unhomed: 2,
+	project: 3,
+	section: 4,
+	subtree: 5,
+	task: 6,
 } as const;
 
 /** `custom_field` predicate: the field (by gid) must hold one of `values`. */
@@ -50,6 +51,7 @@ interface CompiledNamePredicate {
 
 /** A `where` clause as sets of gids (`me` as the gid of the token's user). */
 interface CompiledWhere {
+	readonly workspaces?: ReadonlySet<string>;
 	readonly teams?: ReadonlySet<string>;
 	readonly portfolios?: ReadonlySet<string>;
 	readonly projects?: ReadonlySet<string>;
@@ -94,8 +96,6 @@ interface PolicyLayer {
 	/** The file, for messages. */
 	readonly file: string;
 	readonly role: LayerRole;
-	/** The other workspace the file names, when it does: the file is then not in force here. */
-	readonly otherWorkspace?: string;
 }
 
 /**
@@ -125,13 +125,12 @@ interface Me {
 	readonly gid: string;
 	readonly email?: string;
 	readonly name?: string;
+	/** The workspaces the user belongs to: the only ones there are for the token, and those an object that tells none of its own could be in. */
+	readonly workspaces: readonly { readonly gid: string; readonly name: string }[];
 }
 
 /** A policy ready for evaluation. */
 interface Policy {
-	/** The gid of the governed workspace. */
-	readonly workspace: string;
-	readonly workspaceName: string;
 	readonly me: Me;
 	/** The policy files, from the weakest to the strongest ({@link LAYER_RANK}); every one of them must allow an action. */
 	readonly layers: readonly PolicyLayer[];
@@ -152,7 +151,6 @@ function ruleLabel(policy: Policy, rule: Pick<CompiledRule, "index" | "layer">):
 export { compareSpecificity, LAYER_RANK, LEVELS, PolicyError, ruleLabel };
 export type {
 	CompiledConstraints,
-	CompiledCustomFieldPredicate,
 	CompiledNamePredicate,
 	CompiledRule,
 	CompiledWhere,

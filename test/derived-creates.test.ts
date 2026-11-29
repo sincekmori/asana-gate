@@ -12,7 +12,6 @@ import { message, setupGate } from "./helpers/gate.ts";
  */
 const POLICY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { team: "11" }
@@ -38,8 +37,8 @@ rules:
 `;
 
 /** The gate under {@link POLICY}, with project template 95 in team Platform and task template 96 in project 21. */
-async function setup(): ReturnType<typeof setupGate> {
-	const setUp = await setupGate(POLICY);
+function setup(): ReturnType<typeof setupGate> {
+	const setUp = setupGate(POLICY);
 	setUp.fake.store.put({
 		gid: "95",
 		resource_type: "project_template",
@@ -57,7 +56,7 @@ async function setup(): ReturnType<typeof setupGate> {
 
 describe("objects made from a copy or a template", () => {
 	it("hold an instantiated project's name and privacy to the policy, and leave the rest to the template", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		const path = "/project_templates/95/instantiateProject";
 		const refused = await gate.execute({
 			method: "POST",
@@ -76,7 +75,7 @@ describe("objects made from a copy or a template", () => {
 	});
 
 	it("shape the name a duplicate or a task from a template is given, not what its source brings", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		// `due_on` comes with the copy, so the requirement on it does not hold the request back.
 		await expect(
 			gate.authorize({

@@ -2,16 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { EXPLICIT_ONLY_ACTIONS, verbOf } from "../catalog/resources.ts";
-import type { FactsLoader } from "../gate/facts.ts";
+import { type FactsLoader, HOLDS, referenceTypesOf } from "../gate/facts.ts";
 import { type AsanaObject, refsOf, stringOf } from "../gate/objects.ts";
 import { messageOf } from "../log.ts";
-import {
-	type Branch,
-	grantedActions,
-	isFilterRule,
-	isVisible,
-	workspaceFacts,
-} from "../policy/evaluate.ts";
+import { type Branch, grantedActions, isFilterRule, shownWorkspaces } from "../policy/evaluate.ts";
 import { type Reference, referencesOf } from "../policy/references.ts";
 import { type Policy, ruleLabel } from "../policy/types.ts";
 import { exposureOf, statIfPresent, unwritableFile } from "../system.ts";
@@ -46,10 +40,10 @@ function policyWarnings(policy: Policy): Finding[] {
 			);
 		}
 	}
-	if (granted.size > 0 && !isVisible(policy, workspaceFacts(policy.workspace), "workspace")) {
+	if (granted.size > 0 && policy.me.workspaces.length > 0 && shownWorkspaces(policy).length === 0) {
 		findings.push(
 			warning(
-				"workspace:read is not allowed at workspace level, so the requests that start from the workspace (workspace-wide lists and searches, typeahead, users) answer 404",
+				"workspace:read is allowed in none of the token's workspaces, so the requests that start from a workspace (workspace-wide lists and searches, typeahead, users) answer 404",
 			),
 		);
 	}
@@ -62,26 +56,21 @@ function policyWarnings(policy: Policy): Finding[] {
 			),
 		);
 	}
-	for (const layer of policy.layers) {
-		if (layer.otherWorkspace !== undefined) {
-			findings.push(
-				warning(
-					`${layer.file} governs workspace ${layer.otherWorkspace}, not ${policy.workspaceName} (${policy.workspace}), so it is not in force`,
-				),
-			);
-		}
-	}
 	return findings;
 }
 
-/** Whether a section sits in one of the projects of the rule naming it (a rule without projects takes any). */
-function inRuleProject(policy: Policy, reference: Reference, branches: readonly Branch[]): boolean {
-	const projects = policy.rules.find(
-		(rule) => rule.layer === reference.layer && rule.index === reference.rule,
-	)?.where.projects;
+/** Whether an object is in one of `listed`, the places of one kind its rule names (a rule that names none takes any). */
+function inRuleScope(
+	listed: ReadonlySet<string> | undefined,
+	branches: readonly Branch[],
+	kind: "workspace" | "project",
+): boolean {
 	return (
-		projects === undefined ||
-		branches.some((branch) => branch.project !== undefined && projects.has(branch.project))
+		listed === undefined ||
+		branches.some((branch) => {
+			const place = branch[kind];
+			return place !== undefined && listed.has(place);
+		})
 	);
 }
 
@@ -89,19 +78,19 @@ function inRuleProject(policy: Policy, reference: Reference, branches: readonly 
 interface Audit {
 	readonly policy: Policy;
 	readonly loader: FactsLoader;
-	readonly client: CommandContext["client"];
 }
 
 /**
- * The `values` custom field `field` cannot hold, each with why: no option of
- * an enum field, no user of a people field, no object of a type a reference
- * field takes. A field of any other type holds a text, which nothing checks.
+ * The `values` the custom field `definition` describes cannot hold, each
+ * with why: no option of an enum field, no user of a people field, no object
+ * of a type a reference field takes. A field of any other type holds a text,
+ * which nothing checks.
  */
-async function unheld(audit: Audit, field: string, values: readonly string[]): Promise<string[]> {
-	const definition = await audit.client.get<AsanaObject>(
-		`/custom_fields/${encodeURIComponent(field)}`,
-		{ opt_fields: ["resource_subtype", "enum_options.name"] },
-	);
+async function unheld(
+	loader: FactsLoader,
+	definition: AsanaObject,
+	values: readonly string[],
+): Promise<string[]> {
 	const subtype = stringOf(definition.resource_subtype);
 	if (subtype === "enum" || subtype === "multi_enum") {
 		const options = refsOf(definition.enum_options);
@@ -110,13 +99,12 @@ async function unheld(audit: Audit, field: string, values: readonly string[]): P
 			.filter((value) => !options.some((option) => option.gid === value))
 			.map((value) => `${JSON.stringify(value)} is none of the field's options (${listed})`);
 	}
-	const types =
-		subtype === "people" ? (["user"] as const) : await audit.loader.referenceTypes(field);
+	const types = subtype === "people" ? (["user"] as const) : referenceTypesOf(definition);
 	if (types === undefined) {
 		return [];
 	}
 	// By its gid: Asana also answers a user by `me` or an email, which no field holds.
-	const found = await Promise.all(values.map((value) => audit.loader.probe(value, types)));
+	const found = await Promise.all(values.map((value) => loader.probe(value, types)));
 	return values
 		.filter((value, index) => found[index]?.object.gid !== value)
 		.map((value) => `${JSON.stringify(value)} names nothing the field holds`);
@@ -124,22 +112,24 @@ async function unheld(audit: Audit, field: string, values: readonly string[]): P
 
 /** What is wrong with one object the policy names: gone, elsewhere, misplaced, or unable to hold a value. */
 async function faultsOf(audit: Audit, reference: Reference): Promise<string[]> {
-	const { policy } = audit;
-	const loaded = await audit.loader.load(reference.resource, reference.gid);
+	const { loader } = audit;
+	const { values = [], where } = reference;
+	// A custom field is read with what tells the values it can hold, once for every rule naming it.
+	const loaded =
+		reference.resource === "custom_field"
+			? await loader.read(reference.resource, reference.gid, HOLDS)
+			: await loader.load(reference.resource, reference.gid);
 	if (loaded === undefined) {
 		return ["not found (deleted, or not visible to this token)"];
 	}
-	if (reference.resource !== "user" && loaded.facts.workspace !== policy.workspace) {
-		return [`in another workspace (${loaded.facts.workspace}), so the rule never applies`];
+	const { branches } = loaded.facts;
+	if (!inRuleScope(where.workspaces, branches, "workspace")) {
+		return ["not in the rule's workspace, so the rule never applies"];
 	}
-	if (
-		reference.resource === "section" &&
-		!inRuleProject(policy, reference, loaded.facts.branches)
-	) {
+	if (reference.resource === "section" && !inRuleScope(where.projects, branches, "project")) {
 		return ["not a section of the rule's project, so the rule never applies"];
 	}
-	const { values = [] } = reference;
-	return values.length === 0 ? [] : unheld(audit, reference.gid, values);
+	return values.length === 0 ? [] : unheld(loader, loaded.object, values);
 }
 
 /** Checks every object the policy names against Asana, and reports what is wrong with each. */

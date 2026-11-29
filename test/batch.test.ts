@@ -11,7 +11,6 @@ import { type Body, message, setupGate } from "./helpers/gate.ts";
 
 const POLICY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -45,7 +44,7 @@ function sentActions(calls: { url: URL; body?: unknown }[]): Body[] {
 
 describe("batch", () => {
 	it("sends each write as the policy shaped it, like a single request", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const response = await gate.execute({
 			method: "POST",
 			path: "/batch",
@@ -62,7 +61,7 @@ describe("batch", () => {
 	});
 
 	it("counts each action of a batch against a limit", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const tooMany = await gate.execute({
 			method: "POST",
 			path: "/batch",
@@ -86,7 +85,7 @@ describe("batch", () => {
 	});
 
 	it("names the refused action", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const refused = await gate.execute({
 			method: "POST",
 			path: "/batch",
@@ -102,7 +101,7 @@ describe("batch", () => {
 	});
 
 	it("refuses a batch inside a batch, which Asana does not run", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const inner = { method: "post", relative_path: "/batch", data: { actions: [create("x")] } };
 		const refused = await gate.execute({
 			method: "POST",
@@ -130,7 +129,7 @@ describe("batch", () => {
 	});
 
 	it("merges a read's opt_fields into options.fields", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		await gate.execute({
 			method: "POST",
 			path: "/batch",
@@ -154,7 +153,6 @@ describe("batch", () => {
 
 const CONFIRMED = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -171,7 +169,7 @@ async function slow(): Promise<boolean> {
 
 describe("limits and confirmations", () => {
 	it("takes a limit's slot before asking, so concurrent confirmations cannot exceed it", async () => {
-		const { gate } = await setupGate(CONFIRMED);
+		const { gate } = setupGate(CONFIRMED);
 		const results = await Promise.all([
 			gate.execute({ method: "DELETE", path: "/tasks/101" }, { confirm: slow }),
 			gate.execute({ method: "DELETE", path: "/tasks/105" }, { confirm: slow }),
@@ -182,7 +180,7 @@ describe("limits and confirmations", () => {
 	});
 
 	it("gives the slot back when the person declines", async () => {
-		const { gate } = await setupGate(CONFIRMED);
+		const { gate } = setupGate(CONFIRMED);
 		const asked: PendingConfirmation[][] = [];
 		const declined = await gate.execute(
 			{ method: "DELETE", path: "/tasks/101" },

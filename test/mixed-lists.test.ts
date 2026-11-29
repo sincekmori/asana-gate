@@ -13,7 +13,6 @@ const typeaheadWithoutMemberships = (path: string, field: string): boolean =>
 /** Tasks in project 21's Done section are hidden. */
 const SECTION_POLICY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21", section: "32" }
@@ -26,7 +25,7 @@ const typeaheadWithoutSections = (path: string, field: string): boolean =>
 
 describe("lists of mixed types", () => {
 	it("load a result whose memberships name no section rather than take it for sectionless", async () => {
-		const { fake, gate } = await setupGate(SECTION_POLICY, {
+		const { fake, gate } = setupGate(SECTION_POLICY, {
 			unhonoured: typeaheadWithoutSections,
 		});
 		const response = await gate.execute({
@@ -39,7 +38,7 @@ describe("lists of mixed types", () => {
 	});
 
 	it("judge typeahead results by their own fields, in one request", async () => {
-		const { fake, gate } = await setupGate(TEAM_POLICY);
+		const { fake, gate } = setupGate(TEAM_POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/workspaces/1/typeahead",
@@ -52,7 +51,7 @@ describe("lists of mixed types", () => {
 
 	// Asana answers opt_fields without resource_type unless it is selected.
 	it("keep typeahead results whose fields the caller chose", async () => {
-		const { gate } = await setupGate(TEAM_POLICY);
+		const { gate } = setupGate(TEAM_POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/workspaces/1/typeahead",
@@ -66,7 +65,7 @@ describe("lists of mixed types", () => {
 	});
 
 	it("load a result by gid when Asana leaves out what its facts need", async () => {
-		const { fake, gate } = await setupGate(TEAM_POLICY, {
+		const { fake, gate } = setupGate(TEAM_POLICY, {
 			unhonoured: typeaheadWithoutMemberships,
 		});
 		const response = await gate.execute({
@@ -86,7 +85,7 @@ describe("lists of mixed types", () => {
 	});
 
 	it("judge a portfolio's projects and portfolios by their own fields", async () => {
-		const { fake, gate } = await setupGate(TEAM_POLICY);
+		const { fake, gate } = setupGate(TEAM_POLICY);
 		// Portfolio 81 holds project 22; add project 21 above it and a portfolio below.
 		fake.api("POST", "/portfolios/81/addItem", { item: "21", insert_before: "22" });
 		const inner = fake.api("POST", "/portfolios", { name: "Inner", workspace: "1" });
@@ -99,7 +98,7 @@ describe("lists of mixed types", () => {
 	});
 
 	it("judge favorites of the type asked for by their own fields", async () => {
-		const { fake, gate } = await setupGate(TEAM_POLICY);
+		const { fake, gate } = setupGate(TEAM_POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/users/me/favorites",

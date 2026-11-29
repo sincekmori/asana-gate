@@ -14,7 +14,7 @@ const WRITING = `${PROJECT_POLICY}  - where: { project: "21" }\n    allow: [task
 
 describe("the fields a response keeps", () => {
 	it("are the name alone in a list the caller names no fields for", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({ method: "GET", path: "/projects/21/tasks" });
 		// The gate asked where every task is, to judge it, and answers none of that.
 		expect(fieldsSentTo(fake, "/projects/21/tasks")).toContain("memberships.project");
@@ -25,7 +25,7 @@ describe("the fields a response keeps", () => {
 	});
 
 	it("are the caller's in a list, as Asana answers them alone", async () => {
-		const { gate } = await setupGate(PROJECT_POLICY);
+		const { gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/projects/22/tasks",
@@ -51,14 +51,14 @@ describe("the fields a response keeps", () => {
 	});
 
 	it("name the type in a list of mixed types whose objects share their facts as well", () => {
-		const facts = { workspace: "1", branches: [] };
+		const facts = { branches: [] };
 		const asked = askFor({ kind: "list", type: "mixed", facts }, ["name"], () => ["workspace"]);
 		// Shared facts spare what the objects' own would need, not the type each one is told by.
 		expect(asked.optFields).toStrictEqual(["name", "resource_type"]);
 	});
 
 	it("name the type of each object in a list of mixed types", async () => {
-		const { gate } = await setupGate(PROJECT_POLICY);
+		const { gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/workspaces/1/typeahead",
@@ -70,7 +70,7 @@ describe("the fields a response keeps", () => {
 	});
 
 	it("are the caller's in the object a write answers, and the whole object without any", async () => {
-		const { gate } = await setupGate(WRITING);
+		const { gate } = setupGate(WRITING);
 		const create = (query: Record<string, string>): ReturnType<typeof gate.execute> =>
 			gate.execute({
 				method: "POST",
@@ -89,7 +89,7 @@ describe("the fields a response keeps", () => {
 	});
 
 	it("are kept in each action of a batch", async () => {
-		const { gate } = await setupGate(PROJECT_POLICY);
+		const { gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({
 			method: "POST",
 			path: "/batch",
@@ -101,7 +101,7 @@ describe("the fields a response keeps", () => {
 	});
 
 	it("are everything Asana sends when the caller's fields are not plain paths", async () => {
-		const { gate } = await setupGate(PROJECT_POLICY);
+		const { gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/projects/22/tasks",

@@ -4,11 +4,10 @@
 import { describe, expect, it } from "vitest";
 
 import { data, message, setupGate } from "./helpers/gate.ts";
-import { CONTEXT } from "./helpers/world.ts";
+import { ME } from "./helpers/world.ts";
 
 const POLICY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -43,7 +42,7 @@ function setup(): ReturnType<typeof setupGate> {
 
 describe("constraints in the gate", () => {
 	it("completes a create request with defaults, prefixes and list members", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		const response = await gate.execute({
 			method: "POST",
 			path: "/tasks",
@@ -59,7 +58,7 @@ describe("constraints in the gate", () => {
 	});
 
 	it("takes the enum option by the gid Asana takes, and refuses its name", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		const created = (owner: string): ReturnType<typeof gate.execute> =>
 			gate.execute({
 				method: "POST",
@@ -74,7 +73,7 @@ describe("constraints in the gate", () => {
 	});
 
 	it("checks followers against the field allowlist without completing them", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		// Followers are checked against a field allowlist but not completed by `apply`.
 		const followers = await gate.authorize({
 			method: "POST",
@@ -86,7 +85,7 @@ describe("constraints in the gate", () => {
 	});
 
 	it("refuses a create request that misses a required member or breaks a rule", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const missing = await gate.execute({
 			method: "POST",
 			path: "/tasks",
@@ -109,7 +108,7 @@ describe("constraints in the gate", () => {
 	});
 
 	it("shapes updates too, and keeps required members from being cleared", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		await expect(
 			gate.execute({ method: "PUT", path: "/tasks/101", body: { name: "renamed" } }),
 		).resolves.toMatchObject({
@@ -126,7 +125,7 @@ describe("constraints in the gate", () => {
 	});
 
 	it("redacts members from responses", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const response = await gate.execute({ method: "GET", path: "/tasks/107" });
 		expect(response.status).toBe(200);
 		expect(data(response.body)).not.toHaveProperty("notes");
@@ -134,7 +133,7 @@ describe("constraints in the gate", () => {
 	});
 
 	it("caps how often an action runs in a scope", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const body = { name: "x", projects: ["21"], due_on: "2026-12-01" };
 		await expect(gate.execute({ method: "POST", path: "/tasks", body })).resolves.toMatchObject({
 			status: 201,
@@ -148,7 +147,7 @@ describe("constraints in the gate", () => {
 	});
 
 	it("asks for confirmation before confirmed actions", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		const unasked = await gate.execute({ method: "DELETE", path: "/tasks/101" });
 		expect(unasked.status).toBe(428);
 		const declined = await gate.execute(
@@ -172,7 +171,7 @@ describe("constraints in the gate", () => {
 	});
 
 	it("checks permissions before constraints, so a refusal reveals nothing", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const body = { html_notes: "<body/>" };
 		const hidden = await gate.execute({ method: "PUT", path: "/tasks/103", body });
 		expect(hidden.status).toBe(404);
@@ -182,9 +181,8 @@ describe("constraints in the gate", () => {
 	});
 
 	it("shapes every create and update the same way, whatever the operation", async () => {
-		const { gate } = await setupGate(`
+		const { gate } = setupGate(`
 version: 1
-workspace: "1"
 rules:
   - allow: [read, tag:create, task:update]
     require: { tag: { name: { prefix: "ai-" } } }
@@ -203,7 +201,7 @@ rules:
 	});
 
 	it("filters on the object's state", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		await expect(
 			gate.execute({ method: "PUT", path: "/tasks/105", body: { name: "x" } }),
 		).resolves.toMatchObject({
@@ -227,7 +225,6 @@ rules:
 describe("users in constraints and scopes", () => {
 	const ASSIGNED_TO_ME = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -236,7 +233,7 @@ rules:
 `;
 
 	it("compares an assignee by the user it names, however the request names them", async () => {
-		const { gate } = await setupGate(ASSIGNED_TO_ME);
+		const { gate } = setupGate(ASSIGNED_TO_ME);
 		const create = (assignee: string): Promise<{ status: number }> =>
 			gate.execute({
 				method: "POST",
@@ -252,7 +249,6 @@ rules:
 	it("does not take an unassigned task for the token's user when that user has no email", async () => {
 		const policy = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -260,8 +256,8 @@ rules:
   - where: { project: "21", assignee: me }
     deny: [task:create]
 `;
-		const { gate } = await setupGate(policy, {
-			context: { ...CONTEXT, me: { gid: "51", name: "Me" } },
+		const { gate } = setupGate(policy, {
+			me: { gid: "51", name: "Me", workspaces: ME.workspaces },
 		});
 		await expect(
 			gate.authorize({ method: "POST", path: "/tasks", body: { name: "x", projects: ["21"] } }),

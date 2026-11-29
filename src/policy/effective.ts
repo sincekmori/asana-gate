@@ -81,9 +81,6 @@ type ConstrainRule = CompiledRule & { readonly constraints: CompiledConstraints 
 
 /** The constraint statements whose scope covers any branch of `facts`, least specific first. */
 function matchingConstraintRules(policy: Policy, facts: Facts): ConstrainRule[] {
-	if (facts.workspace !== policy.workspace) {
-		return [];
-	}
 	return policy.rules
 		.filter(
 			(rule): rule is ConstrainRule =>

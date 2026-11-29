@@ -17,17 +17,6 @@ import {
 	type PolicyLayer,
 } from "./types.ts";
 
-/**
- * Whom a policy is compiled for: the user the token belongs to, who is the
- * `me` a policy may name, and what the workspace it governs is called.
- * A policy names every other object by gid, so nothing else is asked of
- * Asana to read one.
- */
-interface PolicyContext {
-	readonly me: Me;
-	readonly workspaceName: string;
-}
-
 function list<T>(value: T | T[] | undefined): T[] {
 	if (value === undefined) {
 		return [];
@@ -47,6 +36,7 @@ function compileWhere(where: PolicyWhere | undefined, me: Me): CompiledWhere {
 	if (where === undefined) {
 		return {};
 	}
+	const workspaces = gids(where.workspace);
 	const teams = gids(where.team);
 	const portfolios = gids(where.portfolio);
 	const projects = gids(where.project);
@@ -61,6 +51,7 @@ function compileWhere(where: PolicyWhere | undefined, me: Me): CompiledWhere {
 		values: new Set(list(value).map(String)),
 	}));
 	return {
+		...(workspaces && { workspaces }),
 		...(teams && { teams }),
 		...(portfolios && { portfolios }),
 		...(projects && { projects }),
@@ -145,79 +136,34 @@ interface PolicySource {
 	readonly role: LayerRole;
 }
 
-/** A layer to compile: its source, its index, whether it names the workspace, and whether errors name its file. */
-interface LayerEntry {
-	readonly source: PolicySource;
-	readonly layer: number;
-	readonly first: boolean;
-	readonly named: boolean;
-}
-
-/** A layer compiled, or kept out of force when it names another workspace. */
-function compiledLayer(
-	entry: LayerEntry,
-	context: { me: Me; workspace: string },
-): { layer: PolicyLayer; rules: CompiledRule[] } {
-	const { source, layer, first, named } = entry;
-	const { path: file, role } = source;
-	// A file that names anything but the governed workspace is not in force here.
-	const { workspace } = source.file;
-	if (!first && workspace !== undefined && workspace !== context.workspace) {
-		return { layer: { file, role, otherWorkspace: workspace }, rules: [] };
-	}
-	try {
-		const rules = source.file.rules.flatMap((raw, index) =>
-			compileRule(raw, index, { me: context.me, layer }),
-		);
-		return { layer: { file, role }, rules };
-	} catch (error) {
-		throw named ? prefixed(error, file) : error;
-	}
-}
-
-/** The workspace the first of `sources` governs, which every policy in force governs with it. */
-function governedWorkspace(sources: readonly PolicySource[]): string {
-	const [first] = sources;
-	if (first === undefined) {
+/**
+ * Compiles policy files into one policy for `me`, the user the token
+ * belongs to and the `me` a policy may name. The policy allows an action
+ * only when every file does. A policy names every other object by gid, so
+ * nothing else is asked of Asana to read one.
+ */
+function compilePolicies(sources: readonly PolicySource[], me: Me): Policy {
+	if (sources.length === 0) {
 		throw new PolicyError("no policy to compile");
 	}
-	if (first.file.workspace === undefined) {
-		throw new PolicyError(
-			`${first.path}: this policy must name its workspace (only the files that follow it may leave it out)`,
-		);
-	}
-	return first.file.workspace;
-}
-
-/**
- * Compiles policy files into one policy, which allows an action only when
- * every file does. They govern the workspace the first file names; a later
- * file that names another workspace is kept but not in force.
- */
-function compilePolicies(sources: readonly PolicySource[], context: PolicyContext): Policy {
-	const workspace = governedWorkspace(sources);
-	const [first] = sources;
-	const named = sources.length > 1;
 	// From the weakest layer to the strongest, so the strongest wins ties.
-	const ordered = sources
-		.map((source) => ({ source, first: source === first, named }))
-		.toSorted((a, b) => LAYER_RANK[a.source.role] - LAYER_RANK[b.source.role]);
-	const compiled = ordered.map((entry, layer) =>
-		compiledLayer({ ...entry, layer }, { me: context.me, workspace }),
-	);
-	return {
-		workspace,
-		workspaceName: context.workspaceName,
-		me: context.me,
-		layers: compiled.map((entry) => entry.layer),
-		rules: compiled.flatMap((entry) => entry.rules),
-	};
+	const ordered = sources.toSorted((a, b) => LAYER_RANK[a.role] - LAYER_RANK[b.role]);
+	const rules = ordered.flatMap((source, layer) => {
+		try {
+			return source.file.rules.flatMap((raw, index) => compileRule(raw, index, { me, layer }));
+		} catch (error) {
+			// With several files, an error says which one it is in.
+			throw sources.length > 1 ? prefixed(error, source.path) : error;
+		}
+	});
+	const layers: PolicyLayer[] = ordered.map(({ path: file, role }) => ({ file, role }));
+	return { me, layers, rules };
 }
 
 /** Compiles one policy file on its own. */
-function compilePolicy(file: PolicyFile, context: PolicyContext): Policy {
-	return compilePolicies([{ file, path: "policy", role: "project" }], context);
+function compilePolicy(file: PolicyFile, me: Me): Policy {
+	return compilePolicies([{ file, path: "policy", role: "project" }], me);
 }
 
-export { compilePolicies, compilePolicy, governedWorkspace };
-export type { PolicyContext, PolicySource };
+export { compilePolicies, compilePolicy };
+export type { PolicySource };

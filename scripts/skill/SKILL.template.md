@@ -10,7 +10,7 @@ metadata:
 # asana-gate
 
 asana-gate is a policy gateway in front of the Asana REST API.
-A YAML policy says, per scope (workspace, team, portfolio, project, section, task), which actions an agent may take and how its requests are shaped; the gate enforces it on every request, whether it arrives as an MCP tool call or as an `asana-gate` command.
+A YAML policy says, per scope (everything the token reaches, a workspace, team, portfolio, project, section or task), which actions an agent may take and how its requests are shaped; the gate enforces it on every request, whether it arrives as an MCP tool call or as an `asana-gate` command.
 Everything you can see or do through it is decided by that policy, not by Asana: objects the policy hides do not exist for you, and refusals come back as HTTP-style errors whose message starts with `asana-gate:`.
 Where asana-gate governs a project, reach Asana only through it, not through Asana's own `asana-cli` or any other API client, even when a token is at hand.
 
@@ -42,6 +42,7 @@ The server exposes the curated tools the policy could ever allow, plus three gen
 - `asana_request` calls any Asana REST operation (`method`, `path` below `/api/1.0`, `query`, `body` as the `data` object) through the same policy; a `POST /batch` through it takes up to {{BATCH_LIMIT}} actions.
 - `asana_operations` lists the operations with the policy action each needs; `asana_allowed_actions` tells what you may do with one object and, as `constraints`, what the policy asks of the requests made there: the members a create or update must carry (`require`) or may not set (`forbid`), what is filled in (`apply`) or left out of answers (`redact`), and the actions that are capped (`limit`) or wait for a confirmation (`confirm`).
   Call it for the project or task you are about to write in, and write the request to fit, rather than learning a constraint from a 400.
+- A tool that works in a workspace takes its gid as `workspace`; left out, it means the user's workspace when the policy shows only one, and with several the call is refused (`workspace: Missing input; name one of …`) until it names one.
 - A tool refuses an argument its input does not declare (`Unrecognized key`) rather than run without it: `asana_operations` shows every member an operation takes, and `asana_request` sends them.
 
 {{TOOLS_TABLE}}
@@ -84,15 +85,15 @@ Details: [references/cli.md](references/cli.md).
 
 ## Writing or changing a policy
 
-A policy names one workspace and lists rules; their order does not matter.
+A policy is a list of rules; their order does not matter.
+It belongs to no workspace: a rule without `where` holds for everything the token reaches, and a rule names a workspace only to speak of that one alone.
 It names every object by gid, in quotes: a name tells no object from another, so a name is refused when the policy loads.
 Say what a gid stands for in a comment.
 
 ```yaml
 version: 1
-workspace: "1200000000000001" # Acme
 rules:
-  - allow: [read] # no `where`: the whole workspace
+  - allow: [read] # no `where`: everything the token reaches, in whatever workspace
   - where: { project: "1200000000000123" } # Mobile App
     allow: ["task:*", story:create, tag:apply]
   - where: { section: "1200000000000132" } # its Done section
@@ -106,14 +107,14 @@ rules:
 
 How a request is decided:
 
-1. **Scope.** `where` keys: `team`, `portfolio`, `project`, `section`, `subtree` (a task and all its subtasks), `task`, `unhomed: true` (tasks in no project); the filters `tag`, `assignee` (`me` or a user's gid) and `custom_field: { "<field gid>": <value> }`, a value being the gid of an option, a user or another object the field holds, or its text when it holds none; and the state filters `created_by`, `completed`, `has_parent`, `name: { prefix | suffix | contains | matches }`, `overdue`, `due_within`, `created_within`.
+1. **Scope.** `where` keys: `workspace` (everything in it), `team`, `portfolio`, `project`, `section`, `subtree` (a task and all its subtasks), `task`, `unhomed: true` (tasks in no project); the filters `tag`, `assignee` (`me` or a user's gid) and `custom_field: { "<field gid>": <value> }`, a value being the gid of an option, a user or another object the field holds, or its text when it holds none; and the state filters `created_by`, `completed`, `has_parent`, `name: { prefix | suffix | contains | matches }`, `overdue`, `due_within`, `created_within`.
    Keys in one `where` are ANDed, and each takes one gid or a list (any of them matches).
 2. **Actions.** `<resource>:<verb>` such as `task:update`; the groups `read`, `modify` (every verb but read), `write` (read plus every creating and modifying verb) and `admin` (everything); the wildcards `task:*` and `*:delete`.
    `read` is the prerequisite of every verb: an object whose `read` is not allowed is invisible, whatever else a rule says.
    Updating `completed` needs `task:complete`, as does the `approval_status` of an approval task; `assignee` needs `task:assign`, a project's `archived` needs `project:archive`; other members need `update`.
    A custom field defined in place while it is put on a project or a table also needs `custom_field:create`, and one named by gid must be visible (`custom_field:read`); taking a project's local field off again deletes it, so that also needs `custom_field:delete`.
    Explicit-only actions never come from a group or a wildcard and must be written out to be allowed: `webhook:create`, `webhook:update`, `export:create`, `organization_export:create`, `organization_export:read`, `audit_log:read`; in `deny`, `confirm` and `limit` a group or wildcard does cover them.
-3. **Which rule wins.** The most specific scope decides (task, then subtree, section, project, then team, portfolio or unhomed, then workspace), then the rule with more filters; at equal specificity `deny` wins; no matching rule means deny.
+3. **Which rule wins.** The most specific scope decides (task, then subtree, section, project, then team, portfolio or unhomed, then workspace, then a rule without `where`), then the rule with more filters; at equal specificity `deny` wins; no matching rule means deny.
    Filters never make an object visible on their own: they widen or narrow what may be done with objects another rule already lets the agent read, and they can hide (`deny: [task:read]`).
    A rule takes part only for the actions it names, so a read-only scope is `allow: [read]` plus `deny: [modify]`: the deny keeps a broader `allow` elsewhere from reaching it, while `deny: ["*"]` would also deny read and hide the objects.
    A task in several projects must be allowed in every one of them, and a subtask takes the placement of its nearest ancestor that has one.
@@ -125,7 +126,7 @@ How a request is decided:
    Custom fields nest by the gid of the field: `require: { task: { custom_fields: { "1200000000000161": { in: ["1200000000000171"] } } } }`.
 5. **`fields`** on an `allow` rule limits updates to the listed members: `allow: [read]` with `fields: { task: [completed, due_on] }` lets the agent update only those two (and complete, which `completed` stands for).
 
-Workflow: `asana-gate init` writes `.asana-gate/policy.yaml` from the workspace (its teams and projects listed as comments to start from), then edit it, then `asana-gate check` (fails on a gid that names nothing and on a value a custom field cannot hold, listing an enum field's options with their gids; warns about rules that cannot work; confirms the token), then `asana-gate explain <gid>` to see which rule decides each action on one object and which constraints are in force.
+Workflow: `asana-gate init` writes `.asana-gate/policy.yaml` (read everything, with the token's workspaces, their teams and projects listed as comments to pick gids from), then edit it, then `asana-gate check` (fails on a gid that names nothing and on a value a custom field cannot hold, listing an enum field's options with their gids; warns about rules that cannot work; confirms the token), then `asana-gate explain <gid>` to see which rule decides each action on one object and which constraints are in force.
 The full reference, every key and value included, is in [references/policy.md](references/policy.md); the MCP server's transports and confirmation flow are in [references/mcp.md](references/mcp.md).
 
 ## Resources and verbs

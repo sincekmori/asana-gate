@@ -55,6 +55,7 @@ const PROBE_ORDER: readonly Resource[] = [
 
 function describeBranch(branch: Branch): string {
 	const parts = [
+		branch.workspace === undefined ? undefined : `workspace ${branch.workspace}`,
 		branch.team === undefined ? undefined : `team ${branch.team}`,
 		branch.portfolios.size === 0 ? undefined : `portfolios ${[...branch.portfolios].join(",")}`,
 		branch.project === undefined ? undefined : `project ${branch.project}`,
@@ -119,11 +120,7 @@ function reasonOf(policy: Policy, facts: Facts, action: Decision["action"]): str
 		return decidedBy(policy, facts, action);
 	}
 	return policy.layers
-		.flatMap((layer, index) =>
-			layer.otherWorkspace === undefined
-				? [`${layer.role}: ${decidedBy(fileView(policy, index), facts, action)}`]
-				: [],
-		)
+		.map((layer, index) => `${layer.role}: ${decidedBy(fileView(policy, index), facts, action)}`)
 		.join("; ");
 }
 
@@ -132,9 +129,6 @@ function printExplanation(policy: Policy, loaded: Loaded): void {
 	const name = stringOf(loaded.object.name);
 	console.log(
 		`${loaded.type} ${stringOf(loaded.object.gid) ?? ""}${name === undefined ? "" : ` "${name}"`}`,
-	);
-	console.log(
-		`workspace: ${facts.workspace}${facts.workspace === policy.workspace ? "" : " (not the policy's workspace)"}`,
 	);
 	for (const branch of facts.branches) {
 		console.log(`placement: ${describeBranch(branch)}`);

@@ -46,11 +46,6 @@ const ANCESTOR_PREFIXES: readonly string[] = Array.from({ length: MAX_PARENT_DEP
 	"parent.".repeat(depth + 1),
 );
 
-/**
- * Which facts of a task the policy reads: a rule's `where` is the only
- * reader, so a fact no rule names is neither asked of Asana nor derived.
- * `asana-gate explain` shows them all.
- */
 /** The members of a custom field that hold objects, which a rule names by gid. */
 const HELD_OBJECTS = [
 	"enum_value",
@@ -72,7 +67,11 @@ interface TaskFact {
 	readonly fields: readonly string[];
 }
 
-/** Every such fact, in the order their members are asked for. */
+/**
+ * Every fact of a task a rule may name, in the order their members are
+ * asked for. A rule's `where` is the only reader, so a fact no rule names
+ * is neither asked of Asana nor derived; `asana-gate explain` shows them all.
+ */
 const TASK_FACTS = {
 	completed: { named: (where) => where.completed !== undefined, fields: ["completed"] },
 	createdBy: { named: (where) => where.createdBy !== undefined, fields: ["created_by"] },
@@ -89,6 +88,8 @@ const TASK_FACTS = {
 	},
 	// The team comes with the placement (`memberships.project.team`); see taskFields.
 	team: { named: (where) => where.teams !== undefined, fields: [] },
+	// The name is always asked for; a rule naming one needs those of projects and sections too (placedBy).
+	name: { named: (where) => where.name !== undefined, fields: [] },
 } as const satisfies Record<string, TaskFact>;
 
 type TaskFactName = keyof typeof TASK_FACTS;
@@ -128,7 +129,43 @@ function taskFields(needs: TaskNeeds): string[] {
 	];
 }
 
-/** Per resource, the `opt_fields` {@link FactsLoader.fromObject} needs, and those a plan reads off the loaded object. */
+/** Types a `parent`-like reference of unknown type is probed as. */
+const PARENT_TYPES: readonly Resource[] = ["project", "portfolio", "goal", "task", "project_brief"];
+
+/**
+ * Per resource that lives inside another object, the members that may name
+ * its container (first present wins; the first is the one the gate asks
+ * for) and the container's possible types. Every other resource lives at
+ * workspace level.
+ */
+const CONTAINER_MEMBERS: Partial<
+	Record<Resource, { members: readonly [string, ...string[]]; types: readonly Resource[] }>
+> = {
+	story: { members: ["target"], types: ["task", "goal"] },
+	attachment: { members: ["parent"], types: PARENT_TYPES },
+	status_update: { members: ["parent"], types: PARENT_TYPES },
+	allocation: { members: ["parent"], types: PARENT_TYPES },
+	budget: { members: ["parent"], types: PARENT_TYPES },
+	rate: { members: ["parent"], types: PARENT_TYPES },
+	membership: { members: ["parent"], types: PARENT_TYPES },
+	project_brief: { members: ["project"], types: ["project"] },
+	task_template: { members: ["project"], types: ["project"] },
+	project_portfolio_setting: { members: ["project"], types: ["project"] },
+	webhook: { members: ["resource"], types: ["project", "task", "portfolio", "goal", "team"] },
+	time_tracking_entry: { members: ["task"], types: ["task"] },
+	project_template: { members: ["team"], types: ["team"] },
+	goal_relationship: { members: ["supported_goal"], types: ["goal"] },
+	portfolio_membership: { members: ["portfolio"], types: ["portfolio"] },
+	team_membership: { members: ["team"], types: ["team"] },
+	// A project membership names its project `parent` when compact and `project` when full (verified live).
+	project_membership: { members: ["parent", "project"], types: ["project"] },
+};
+
+/**
+ * Per resource, the `opt_fields` {@link FactsLoader.fromObject} needs, and
+ * those a plan reads off the loaded object; for one that lives inside
+ * another, the member that names its container.
+ */
 const REQUIRED_FIELDS: Partial<Record<Resource, readonly string[]>> = {
 	// Tasks: see taskFields.
 	// `name` too: a `where: { name }` filter applies to projects and sections.
@@ -139,24 +176,10 @@ const REQUIRED_FIELDS: Partial<Record<Resource, readonly string[]>> = {
 	custom_field: ["is_global_to_workspace"],
 	team: ["organization"],
 	goal: ["workspace", "team"],
-	story: ["target"],
-	attachment: ["parent"],
-	status_update: ["parent"],
-	project_brief: ["project"],
-	webhook: ["resource"],
-	time_tracking_entry: ["task"],
-	allocation: ["parent"],
-	budget: ["parent"],
-	rate: ["parent"],
-	task_template: ["project"],
-	project_template: ["team"],
-	goal_relationship: ["supported_goal"],
-	membership: ["parent"],
-	project_membership: ["parent"],
-	portfolio_membership: ["portfolio"],
-	team_membership: ["team"],
+	...Object.fromEntries(
+		Object.entries(CONTAINER_MEMBERS).map(([type, { members }]) => [type, [members[0]]]),
+	),
 	workspace_membership: ["workspace"],
-	project_portfolio_setting: ["project"],
 	tag: ["workspace"],
 	user: ["workspaces"],
 	user_task_list: ["workspace"],
@@ -223,37 +246,6 @@ function reliedMembers(): ReliedMember[] {
 	});
 }
 
-/** Types a `parent`-like reference of unknown type is probed as. */
-const PARENT_TYPES: readonly Resource[] = ["project", "portfolio", "goal", "task", "project_brief"];
-
-/**
- * Per resource that lives inside another object, the members that may name
- * its container (first present wins) and the container's possible types.
- * Every other resource lives at workspace level.
- */
-const CONTAINER_MEMBERS: Partial<
-	Record<Resource, { members: readonly string[]; types: readonly Resource[] }>
-> = {
-	story: { members: ["target"], types: ["task", "goal"] },
-	attachment: { members: ["parent"], types: PARENT_TYPES },
-	status_update: { members: ["parent"], types: PARENT_TYPES },
-	allocation: { members: ["parent"], types: PARENT_TYPES },
-	budget: { members: ["parent"], types: PARENT_TYPES },
-	rate: { members: ["parent"], types: PARENT_TYPES },
-	membership: { members: ["parent"], types: PARENT_TYPES },
-	project_brief: { members: ["project"], types: ["project"] },
-	task_template: { members: ["project"], types: ["project"] },
-	project_portfolio_setting: { members: ["project"], types: ["project"] },
-	webhook: { members: ["resource"], types: ["project", "task", "portfolio", "goal", "team"] },
-	time_tracking_entry: { members: ["task"], types: ["task"] },
-	project_template: { members: ["team"], types: ["team"] },
-	goal_relationship: { members: ["supported_goal"], types: ["goal"] },
-	portfolio_membership: { members: ["portfolio"], types: ["portfolio"] },
-	team_membership: { members: ["team"], types: ["team"] },
-	// A project membership names its project `parent` when compact and `project` when full (verified live).
-	project_membership: { members: ["parent", "project"], types: ["project"] },
-};
-
 /** The resources whose objects have a place of their own: {@link FactsLoader.fromObject} places each by itself. */
 const PLACED: ReadonlySet<Resource> = new Set([
 	"task",
@@ -274,38 +266,32 @@ function hasPlace(type: Resource): boolean {
 	return PLACED.has(type) || Object.hasOwn(CONTAINER_MEMBERS, type);
 }
 
-/**
- * The facts of a project or a section that `facts` place something in: one
- * of their branches names it, with the team and the portfolios it is in.
- * Whoever was judged by `facts` (a task, or what lives on one) names such an
- * object without a request for it, since these are the facts a load of it
- * would derive, its name taken from the reference. `undefined` when no
- * branch names it, or the reference carries no name to match a rule's
- * `name` by.
- */
-function placedBy(facts: Facts, type: Resource, ref: AsanaObject): Facts | undefined {
-	const gid = stringOf(ref.gid);
-	const name = stringOf(ref.name);
-	const branch =
-		type === "project" || type === "section"
-			? facts.branches.find((candidate) => candidate[type] === gid)
-			: undefined;
-	if (branch?.project === undefined || name === undefined) {
-		return undefined;
-	}
-	const place: Branch = {
-		...(branch.team !== undefined && { team: branch.team }),
-		portfolios: branch.portfolios,
-		project: branch.project,
-		...(type === "section" && { section: gid }),
-		taskChain: [],
-		unhomed: false,
-	};
-	return { workspace: facts.workspace, branches: [place], state: { name } };
-}
-
 /** The members of a custom field's definition that tell a `reference` field and the types it takes. */
 const DEFINITION: readonly string[] = ["resource_subtype", "input_restrictions"];
+
+/** The members of a custom field's definition that tell what values it can hold: its type, its options and the types of objects it takes. */
+const HOLDS: Selection = parseSelection([...DEFINITION, "enum_options.name"]) ?? new Map();
+
+/**
+ * The types of objects a `reference` custom field takes as its values
+ * (`input_restrictions`, which Asana answers for such a field only), from
+ * its definition; `undefined` for a field of another type, or none. A type
+ * the policy does not model is left out, so a value of that type names
+ * nothing the gate could judge.
+ */
+function referenceTypesOf(definition: AsanaObject | undefined): readonly Resource[] | undefined {
+	if (definition?.resource_subtype !== "reference") {
+		return undefined;
+	}
+	const taken: unknown = definition.input_restrictions;
+	return (Array.isArray(taken) ? taken : [])
+		.map((type: unknown) => resourceOfType(stringOf(type)))
+		.filter((type) => type !== undefined);
+}
+
+/** What the request asks Asana for: an object, by the fields asked (`*`, the whole object). */
+const askedKey = (type: Resource, gid: string, fields: readonly string[] | undefined): string =>
+	`${type}:${gid}?${fields?.join(",") ?? "*"}`;
 
 /** Options for {@link FactsLoader}. */
 interface FactsLoaderOptions {
@@ -336,6 +322,29 @@ interface Membership {
 interface Placement {
 	readonly chain: readonly string[];
 	readonly memberships: readonly Membership[];
+}
+
+/** `branches` in each of `workspaces`: an object in several workspaces must be allowed in each. */
+function inEach(branches: readonly Branch[], workspaces: readonly string[]): Branch[] {
+	return workspaces.flatMap((workspace) => branches.map((branch) => ({ ...branch, workspace })));
+}
+
+/** The workspace every branch of `facts` is in, when there is exactly one. */
+function soleWorkspace(facts: Facts | undefined): string | undefined {
+	const [only, ...others] = new Set(facts?.branches.map((branch) => branch.workspace));
+	return others.length === 0 ? only : undefined;
+}
+
+/** What `facts` are at workspace level, with `place`: their workspaces, and no other place. */
+function workspaceLevel(facts: Facts, place: Partial<Branch> = {}): Facts {
+	const workspaces = new Set(facts.branches.map((branch) => branch.workspace));
+	return {
+		branches: [...workspaces].map((workspace) => ({
+			...WORKSPACE_BRANCH,
+			...place,
+			...(workspace !== undefined && { workspace }),
+		})),
+	};
 }
 
 /** The parent a task embeds together with its placement (`parent.memberships.*`), if any. */
@@ -399,19 +408,17 @@ function taskState(task: Readonly<AsanaObject>): ObjectState {
 
 /**
  * Derives the facts (hierarchical placement and cross-cutting attributes) of
- * Asana objects for one request, from what Asana says while it runs. A
- * loader is made for a request and gone with it: it asks Asana for a thing
- * once, however many times the request needs it, and nothing it learns
- * reaches another request.
+ * Asana objects for one passage (a request, or the requests of one tool
+ * call), from what Asana says while it runs. A loader is made for a passage
+ * and gone with it: it asks Asana for a thing once, however many times the
+ * passage needs it, and nothing it learns reaches another passage.
  */
 class FactsLoader {
 	private readonly client: AsanaClient;
 	private readonly policy: Policy;
 	private readonly logger: Logger;
-	/** What the request has asked of Asana, by what it asked for; those who ask again share the answer. */
+	/** What the request has asked of Asana, by what it asked for ({@link askedKey}); those who ask again share the answer. */
 	private readonly asked = new Map<string, Promise<unknown>>();
-	/** The portfolios the policy names. */
-	private readonly roots: ReadonlySet<string>;
 	/** Whether a rule names a task or a subtree, so a task's ancestors must be known. */
 	private readonly needsTaskChain: boolean;
 	private readonly needs: TaskNeeds;
@@ -422,11 +429,11 @@ class FactsLoader {
 	public constructor(options: FactsLoaderOptions) {
 		this.client = options.client;
 		this.policy = options.policy;
-		this.needs = options.allFacts === true ? EVERY_TASK_FACT : taskNeedsOf(options.policy);
+		const all = options.allFacts === true;
+		this.needs = all ? EVERY_TASK_FACT : taskNeedsOf(options.policy);
 		this.taskFields = taskFields(this.needs);
 		this.logger = options.logger ?? silentLogger;
 		this.needsTaskChain = needsTaskChain(this.policy);
-		this.roots = portfoliosNamed(this.policy);
 	}
 
 	/**
@@ -436,6 +443,45 @@ class FactsLoader {
 	 */
 	public forget(): void {
 		this.asked.clear();
+	}
+
+	/**
+	 * The workspaces an object is in: those `value` names (its `workspace`,
+	 * a team's `organization`, a user's `workspaces`, which Asana answers as
+	 * the ones the token's user is in too). An object that names none is in
+	 * those of `within`, the facts of what brought it (the object a list or a
+	 * request is made on, the object that nests it), and else could be in any
+	 * of the token's, so it is placed in each.
+	 */
+	private workspacesOf(value: unknown, within?: Facts): string[] {
+		const named = gidsOf(value);
+		if (named.length > 0) {
+			return named;
+		}
+		const around = new Set(within?.branches.flatMap(({ workspace }) => workspace ?? []));
+		return around.size > 0 ? [...around] : this.policy.me.workspaces.map((w) => w.gid);
+	}
+
+	/** The facts of an object at workspace level, with `place`, in the workspaces of {@link workspacesOf}. */
+	public atWorkspaceLevel(value?: unknown, within?: Facts, place: Partial<Branch> = {}): Facts {
+		return {
+			branches: inEach([{ ...WORKSPACE_BRANCH, ...place }], this.workspacesOf(value, within)),
+		};
+	}
+
+	/**
+	 * A workspace of the token's user, for which Asana is not asked: the
+	 * policy knows them all, and there is no other for the token.
+	 * `undefined` for any other gid.
+	 */
+	public workspace(gid: string): Loaded | undefined {
+		return this.policy.me.workspaces.some((workspace) => workspace.gid === gid)
+			? {
+					type: "workspace",
+					object: { gid, resource_type: "workspace" },
+					facts: workspaceFacts(gid),
+				}
+			: undefined;
 	}
 
 	/** The answer to `ask`, which goes to Asana once: whoever asks for `key` again shares it. */
@@ -460,11 +506,11 @@ class FactsLoader {
 			return undefined;
 		}
 		if (type === "workspace") {
-			return { type, object: { gid, resource_type: "workspace" }, facts: workspaceFacts(gid) };
+			return this.workspace(gid);
 		}
 		if (objectPath(type) === undefined) {
-			// No GET-by-gid exists for this type; it lives at workspace level.
-			return { type, object: { gid }, facts: workspaceFacts(this.policy.workspace) };
+			// No GET-by-gid exists for this type, so Asana tells no workspace it is in.
+			return { type, object: { gid }, facts: this.atWorkspaceLevel() };
 		}
 		const object = await this.fetchObject(type, gid);
 		if (object === undefined) {
@@ -488,23 +534,12 @@ class FactsLoader {
 	}
 
 	/**
-	 * The types of objects a `reference` custom field takes as its values
-	 * (`input_restrictions`, which Asana answers for such a field only);
-	 * `undefined` for a field of another type, or one Asana does not show.
-	 * A type the policy does not model is left out, so a value of that type
-	 * names nothing the gate could judge.
+	 * The types of objects the `reference` custom field `field` takes
+	 * ({@link referenceTypesOf}); `undefined` for a field of another type, or
+	 * one Asana does not show.
 	 */
 	public async referenceTypes(field: string): Promise<readonly Resource[] | undefined> {
-		const definition = await this.once(`custom_field:${field}?${DEFINITION.join(",")}`, () =>
-			this.fetch("custom_field", field, DEFINITION),
-		);
-		if (definition?.resource_subtype !== "reference") {
-			return undefined;
-		}
-		const taken: unknown = definition.input_restrictions;
-		return (Array.isArray(taken) ? taken : [])
-			.map((type: unknown) => resourceOfType(stringOf(type)))
-			.filter((type) => type !== undefined);
+		return referenceTypesOf(await this.fetchOnce("custom_field", field, DEFINITION));
 	}
 
 	/**
@@ -528,9 +563,7 @@ class FactsLoader {
 		const complete = widened?.complete ?? true;
 		const sent = widened === undefined ? undefined : checkable(fieldsOf(widened.sent));
 		// Reads of one object with the same fields (a batch naming it twice) share one request.
-		const read = this.once(`${type}:${gid}?${sent?.join(",") ?? ""}`, () =>
-			this.fetch(type, gid, sent),
-		);
+		const read = this.fetchOnce(type, gid, sent);
 		if (!complete) {
 			// The response cannot carry what the facts need: they are loaded alongside.
 			return this.besides(type, gid, read);
@@ -540,15 +573,10 @@ class FactsLoader {
 			return undefined;
 		}
 		if (this.carries(type, object)) {
-			// What was read carries what a load of the object asks for: a later one shares it.
-			const key = `${type}:${gid}`;
-			if (!this.asked.has(key)) {
-				this.asked.set(key, read);
-			}
 			const facts = await this.fromObject(type, object);
 			return facts === undefined ? undefined : { type, object, facts };
 		}
-		return this.besides(type, gid, Promise.resolve(object));
+		return this.besides(type, gid, read);
 	}
 
 	/**
@@ -693,11 +721,55 @@ class FactsLoader {
 	}
 
 	/**
-	 * Derives the facts of an already-fetched object that carries the fields
-	 * of {@link requiredFields}. Resolves to `undefined` when a container the
-	 * object points at cannot be loaded.
+	 * The facts of an object that a project, a section or a team takes from
+	 * `facts`, which whoever was judged by them names without a request for
+	 * it: a project or a section one of their branches names, with the team
+	 * and the portfolios it is in, or a team one of them is in. These are the
+	 * facts a load of it would derive; a project or a section takes its name
+	 * from the reference, and when a rule names a name, one that carries none
+	 * is not placed. `undefined` when no branch names the object.
 	 */
-	public fromObject(type: Resource, object: AsanaObject): Promise<Facts | undefined> {
+	public placedBy(facts: Facts, type: Resource, ref: AsanaObject): Facts | undefined {
+		const gid = stringOf(ref.gid);
+		if (gid === undefined) {
+			return undefined;
+		}
+		if (type === "team") {
+			const teams = facts.branches.filter((branch) => branch.team === gid);
+			return teams.length === 0 ? undefined : workspaceLevel({ branches: teams }, { team: gid });
+		}
+		const name = stringOf(ref.name);
+		const branch =
+			type === "project" || type === "section"
+				? facts.branches.find((candidate) => candidate[type] === gid)
+				: undefined;
+		if (branch?.project === undefined || (name === undefined && this.needs.name)) {
+			return undefined;
+		}
+		const place: Branch = {
+			...(branch.workspace !== undefined && { workspace: branch.workspace }),
+			...(branch.team !== undefined && { team: branch.team }),
+			portfolios: branch.portfolios,
+			project: branch.project,
+			...(type === "section" && { section: gid }),
+			taskChain: [],
+			unhomed: false,
+		};
+		return { branches: [place], ...(name !== undefined && { state: { name } }) };
+	}
+
+	/**
+	 * Derives the facts of an object Asana answered, which carries the fields
+	 * of {@link requiredFields}; a later load in the request shares it when it
+	 * carries all a load asks for ({@link share}). Resolves to `undefined`
+	 * when a container the object points at cannot be loaded.
+	 */
+	public fromObject(
+		type: Resource,
+		object: AsanaObject,
+		within?: Facts,
+	): Promise<Facts | undefined> {
+		this.share(type, object);
 		switch (type) {
 			case "task": {
 				return this.taskFacts(object);
@@ -712,28 +784,40 @@ class FactsLoader {
 				return this.portfolioFacts(object);
 			}
 			case "team": {
-				return Promise.resolve(this.teamFacts(object));
+				const team = stringOf(object.gid);
+				return Promise.resolve(
+					team === undefined
+						? undefined
+						: this.atWorkspaceLevel(object.organization, within, { team }),
+				);
 			}
 			case "goal": {
-				return Promise.resolve(this.goalFacts(object));
+				const team = gidOf(object.team);
+				return Promise.resolve(
+					this.atWorkspaceLevel(object.workspace, within, team === undefined ? {} : { team }),
+				);
 			}
 			case "user": {
-				return Promise.resolve(this.userFacts(object));
+				return Promise.resolve(this.atWorkspaceLevel(object.workspaces, within));
 			}
 			case "workspace": {
-				return Promise.resolve(workspaceFacts(stringOf(object.gid) ?? this.policy.workspace));
+				return Promise.resolve(this.workspace(stringOf(object.gid) ?? "")?.facts);
 			}
 			default: {
-				return this.derivedFacts(type, object);
+				return this.derivedFacts(type, object, within);
 			}
 		}
 	}
 
 	/** Facts of objects that live inside another object (stories, webhooks, memberships, …) or at workspace level. */
-	private derivedFacts(type: Resource, object: AsanaObject): Promise<Facts | undefined> {
+	private derivedFacts(
+		type: Resource,
+		object: AsanaObject,
+		within: Facts | undefined,
+	): Promise<Facts | undefined> {
 		const container = CONTAINER_MEMBERS[type];
 		if (container === undefined) {
-			return Promise.resolve(workspaceFacts(gidOf(object.workspace) ?? this.policy.workspace));
+			return Promise.resolve(this.atWorkspaceLevel(object.workspace, within));
 		}
 		const member = container.members.find((name) => refOf(object[name]) !== undefined);
 		return this.factsOfRef(
@@ -742,16 +826,41 @@ class FactsLoader {
 		);
 	}
 
-	/** The object as the loader asks for it: with what its facts derive from, and its name. */
+	/** The fields a load asks for an object of `type`: what its facts derive from, and its name; all of it for a type whose facts need nothing. */
+	private loadFields(type: Resource): readonly string[] | undefined {
+		const fields = this.requiredFields(type);
+		return fields.length > 0 ? [...new Set(["name", ...fields])] : undefined;
+	}
+
+	/** The object as the loader asks for it ({@link loadFields}). */
 	private fetchObject(type: Resource, gid: string): Promise<AsanaObject | undefined> {
-		return this.once(`${type}:${gid}`, () => {
-			const fields = this.requiredFields(type);
-			return this.fetch(
-				type,
-				gid,
-				fields.length > 0 ? [...new Set(["name", ...fields])] : undefined,
-			);
-		});
+		return this.fetchOnce(type, gid, this.loadFields(type));
+	}
+
+	/** GETs an object with `fields` once in the request: whoever asks for the same shares the answer. */
+	private fetchOnce(
+		type: Resource,
+		gid: string,
+		fields: readonly string[] | undefined,
+	): Promise<AsanaObject | undefined> {
+		return this.once(askedKey(type, gid, fields), () => this.fetch(type, gid, fields));
+	}
+
+	/**
+	 * Lets a later load in the request share an object Asana answered when it
+	 * carries all the load asks for: its name and what its facts derive from
+	 * ({@link loadFields}, {@link carries}).
+	 */
+	private share(type: Resource, object: AsanaObject): void {
+		const gid = stringOf(object.gid);
+		const fields = this.loadFields(type);
+		if (gid === undefined || fields === undefined) {
+			return;
+		}
+		const key = askedKey(type, gid, fields);
+		if (!this.asked.has(key) && "name" in object && this.carries(type, object)) {
+			this.asked.set(key, Promise.resolve(object));
+		}
 	}
 
 	/** GETs an object with `fields` (the whole object without); `undefined` when Asana reports it missing or inaccessible. */
@@ -783,17 +892,17 @@ class FactsLoader {
 	/** What the portfolios the policy names hold, listed once. */
 	private portfolios(): Promise<PortfolioIndex> {
 		return this.once("portfolios", () =>
-			new PortfolioIndex(this.client, this.logger).list(this.roots),
+			new PortfolioIndex(this.client, this.logger).list(portfoliosNamed(this.policy)),
 		);
 	}
 
-	/** Facts of the object a reference points at (the workspace's when there is none). */
+	/** Facts of the object a reference points at; without one, an object at workspace level in each of the token's workspaces. */
 	private async factsOfRef(
 		ref: Ref | undefined,
 		fallback: readonly Resource[],
 	): Promise<Facts | undefined> {
 		if (ref === undefined) {
-			return workspaceFacts(this.policy.workspace);
+			return this.atWorkspaceLevel();
 		}
 		const loaded = await this.loadRef(ref, fallback);
 		return loaded?.facts;
@@ -857,7 +966,7 @@ class FactsLoader {
 	private async taskFacts(task: AsanaObject): Promise<Facts> {
 		const gid = stringOf(task.gid) ?? "";
 		const placement = await this.resolvePlacement(task, [gid], 0);
-		const branches: Branch[] =
+		const places: Branch[] =
 			placement.memberships.length > 0
 				? await Promise.all(
 						placement.memberships.map((m) => this.projectBranch(m, placement.chain)),
@@ -865,8 +974,7 @@ class FactsLoader {
 				: [{ ...WORKSPACE_BRANCH, taskChain: placement.chain, unhomed: true }];
 		const customFields = customFieldValues(task.custom_fields);
 		return {
-			workspace: gidOf(task.workspace) ?? this.policy.workspace,
-			branches,
+			branches: inEach(places, this.workspacesOf(task.workspace)),
 			// Only what the response carries: the loader asks for what the policy reads.
 			...("tags" in task && { tags: new Set(gidsOf(task.tags)) }),
 			...("assignee" in task && { assignee: gidOf(task.assignee) ?? null }),
@@ -891,8 +999,7 @@ class FactsLoader {
 		};
 		const name = stringOf(project.name);
 		return {
-			workspace: gidOf(project.workspace) ?? this.policy.workspace,
-			branches: [branch],
+			branches: inEach([branch], this.workspacesOf(project.workspace)),
 			...(name !== undefined && { state: { name } }),
 		};
 	}
@@ -921,49 +1028,25 @@ class FactsLoader {
 			return undefined;
 		}
 		const portfolios = await this.portfolios();
-		return {
-			workspace: gidOf(portfolio.workspace) ?? this.policy.workspace,
-			branches: [{ ...WORKSPACE_BRANCH, portfolios: portfolios.lineageOf(gid) }],
-		};
-	}
-
-	private teamFacts(team: AsanaObject): Facts | undefined {
-		const gid = stringOf(team.gid);
-		if (gid === undefined) {
-			return undefined;
-		}
-		return {
-			workspace: gidOf(team.organization) ?? this.policy.workspace,
-			branches: [{ ...WORKSPACE_BRANCH, team: gid }],
-		};
-	}
-
-	private goalFacts(goal: AsanaObject): Facts {
-		const team = gidOf(goal.team);
-		return {
-			workspace: gidOf(goal.workspace) ?? this.policy.workspace,
-			branches: [{ ...WORKSPACE_BRANCH, ...(team !== undefined && { team }) }],
-		};
-	}
-
-	private userFacts(user: AsanaObject): Facts {
-		const workspaces = gidsOf(user.workspaces);
-		// Without the opt-in `workspaces` member we cannot tell; trust the token's scope.
-		const member = workspaces.length === 0 || workspaces.includes(this.policy.workspace);
-		return workspaceFacts(member ? this.policy.workspace : "");
+		return this.atWorkspaceLevel(portfolio.workspace, undefined, {
+			portfolios: portfolios.lineageOf(gid),
+		});
 	}
 }
 
 export {
 	FactsLoader,
 	hasPlace,
+	HOLDS,
 	membershipsOf,
-	placedBy,
 	PARENT_TYPES,
 	readOperationOf,
+	referenceTypesOf,
 	reliedMembers,
 	requiredFields,
 	responseSchemaOf,
+	soleWorkspace,
 	taskState,
+	workspaceLevel,
 };
 export type { FactsLoaderOptions, Loaded, Membership, ReliedMember, TaskNeeds };

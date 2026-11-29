@@ -55,7 +55,7 @@ function crossCount(where: CompiledWhere): number {
 /** The specificity of a compiled scope. */
 function specificityOf(where: CompiledWhere): Specificity {
 	const levels = [
-		LEVELS.workspace,
+		where.workspaces ? LEVELS.workspace : 0,
 		where.teams ? LEVELS.team : 0,
 		where.portfolios ? LEVELS.portfolio : 0,
 		where.unhomed === true ? LEVELS.unhomed : 0,

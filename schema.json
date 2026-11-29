@@ -9,20 +9,32 @@
       "type": "number",
       "const": 1
     },
-    "workspace": {
-      "description": "The gid of the one workspace this policy governs; a file that bounds the project's policy may leave it out and is then in force wherever that one is",
-      "type": "string",
-      "pattern": "^\\d+$"
-    },
     "rules": {
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "where": {
-            "description": "The scope this rule applies to; omit for the whole workspace",
+            "description": "The scope this rule applies to; omit for everything the token reaches, in whatever workspace",
             "type": "object",
             "properties": {
+              "workspace": {
+                "description": "Workspace(s): the workspace or organization and everything in it",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^\\d+$"
+                    }
+                  }
+                ]
+              },
               "team": {
                 "description": "Team(s): the team itself and every project in it",
                 "anyOf": [
@@ -837,5 +849,5 @@
   "additionalProperties": false,
   "$id": "https://raw.githubusercontent.com/sincekmori/asana-gate/main/schema.json",
   "title": "asana-gate policy",
-  "description": "An asana-gate policy: the one workspace it governs and the ordered rules that allow or deny actions in scopes."
+  "description": "An asana-gate policy: the rules that allow or deny actions in scopes, everywhere the token reaches."
 }

@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 
 import type { GateRequest } from "../src/gate/gate.ts";
 import { message, setupGate } from "./helpers/gate.ts";
+import { hiding } from "./helpers/requests.ts";
+import { IN_TWO } from "./helpers/world.ts";
 
 /** Adds task `gid` to section 31 (Backlog of project 21). */
 const addToBacklog = (gid: string): GateRequest => ({
@@ -22,7 +24,6 @@ const link = (gid: string): GateRequest => ({
 
 const POLICY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -37,7 +38,7 @@ rules:
 
 describe("hidden objects answer like nonexistent ones", () => {
 	it("refuses a create in a hidden project with the project's own 404", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const hidden = await gate.execute({
 			method: "POST",
 			path: "/tasks",
@@ -54,14 +55,14 @@ describe("hidden objects answer like nonexistent ones", () => {
 	});
 
 	it("answers 404 for a hidden path object before checking the other inputs", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const hidden = await gate.execute({ method: "POST", path: "/tasks/102/addProject", body: {} });
 		expect(hidden.status).toBe(404);
 		expect(message(hidden.body)).toBe("task: Not a recognized ID: 102");
 	});
 
 	it("refuses a subtask under a parent a filter hides", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const response = await gate.execute({
 			method: "POST",
 			path: "/tasks/105/subtasks",
@@ -71,8 +72,8 @@ describe("hidden objects answer like nonexistent ones", () => {
 		expect(message(response.body)).toBe("task: Not a recognized ID: 105");
 	});
 
-	it("refuses a workspace query that names another workspace, anchor or not", async () => {
-		const { gate } = await setupGate(POLICY);
+	it("refuses a workspace query that names a workspace the policy hides, anchor or not", async () => {
+		const { gate } = setupGate(`${POLICY}${hiding("2")}`, { me: IN_TWO });
 		const response = await gate.execute({
 			method: "GET",
 			path: "/tasks",
@@ -82,9 +83,8 @@ describe("hidden objects answer like nonexistent ones", () => {
 	});
 
 	it("needs task:update on both tasks of a dependency", async () => {
-		const { gate } = await setupGate(`
+		const { gate } = setupGate(`
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -100,7 +100,7 @@ rules:
 
 describe("the task being placed is the one judged", () => {
 	it("judges an assignee given by email as the user it names", async () => {
-		const { gate } = await setupGate(
+		const { gate } = setupGate(
 			`${POLICY}  - where: { project: "21", assignee: "52" }\n    deny: [task:create]\n`,
 		);
 		const byGid = await gate.execute({
@@ -117,9 +117,8 @@ describe("the task being placed is the one judged", () => {
 	});
 
 	it("lets a section-scoped create grant cover projects plus memberships", async () => {
-		const { gate } = await setupGate(`
+		const { gate } = setupGate(`
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21", section: "31" }
@@ -136,7 +135,6 @@ rules:
 	it("judges setParent by the moved task, not by its new parent", async () => {
 		const policy = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { unhomed: true }
@@ -144,12 +142,12 @@ rules:
   - where: { project: "21", name: { prefix: "U1" } }
     allow: [task:create]
 `;
-		const { gate } = await setupGate(policy);
+		const { gate } = setupGate(policy);
 		// Task 106 ("U1 unhomed") may be created in project 21 by its name; the parent's name does not matter.
 		await expect(
 			gate.authorize({ method: "POST", path: "/tasks/106/setParent", body: { parent: "101" } }),
 		).resolves.toBeDefined();
-		const { gate: strict } = await setupGate(policy.replace('prefix: "U1"', 'prefix: "T1"'));
+		const { gate: strict } = setupGate(policy.replace('prefix: "U1"', 'prefix: "T1"'));
 		await expect(
 			strict.authorize({ method: "POST", path: "/tasks/106/setParent", body: { parent: "101" } }),
 		).rejects.toMatchObject({ status: 403 });
@@ -158,18 +156,15 @@ rules:
 	it("needs create in the team a project moves to", async () => {
 		const policy = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { team: "11" }
     allow: [project:update]
 `;
-		const { gate } = await setupGate(policy);
+		const { gate } = setupGate(policy);
 		const move = { method: "PUT", path: "/projects/21", body: { team: "12" } } as const;
 		await expect(gate.authorize(move)).rejects.toMatchObject({ status: 403 });
-		const { gate: hidden } = await setupGate(
-			`${policy}  - where: { team: "12" }\n    deny: ["*"]\n`,
-		);
+		const { gate: hidden } = setupGate(`${policy}  - where: { team: "12" }\n    deny: ["*"]\n`);
 		await expect(hidden.authorize(move)).rejects.toMatchObject({ status: 404 });
 		await expect(
 			gate.authorize({ method: "PUT", path: "/projects/21", body: { team: "11", name: "x" } }),
@@ -180,7 +175,6 @@ rules:
 describe("one change needs the same permission whatever the route", () => {
 	const SUBTREE = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -190,7 +184,7 @@ rules:
 `;
 
 	it("keeps a subtask created with projects of its own under its parent's subtree", async () => {
-		const { gate } = await setupGate(SUBTREE);
+		const { gate } = setupGate(SUBTREE);
 		const viaPath = gate.authorize({
 			method: "POST",
 			path: "/tasks/101/subtasks",
@@ -206,7 +200,7 @@ rules:
 	});
 
 	it("keeps a subtask added to a project under its parent's subtree", async () => {
-		const { gate } = await setupGate(SUBTREE);
+		const { gate } = setupGate(SUBTREE);
 		await expect(
 			gate.authorize({ method: "POST", path: "/tasks/104/addProject", body: { project: "21" } }),
 		).rejects.toMatchObject({ status: 403 });
@@ -215,13 +209,12 @@ rules:
 	it("needs create to add a subtask to a section of the project only its parent is in", async () => {
 		const policy = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
     allow: [task:move]
 `;
-		const { gate } = await setupGate(policy);
+		const { gate } = setupGate(policy);
 		// Subtask 104 has no project of its own; its parent 101 is in project 21.
 		await expect(gate.authorize(addToBacklog("104"))).rejects.toMatchObject({ status: 403 });
 		await expect(gate.authorize(addToBacklog("101"))).resolves.toBeDefined();
@@ -230,7 +223,6 @@ rules:
 	it("judges a section update as the rename it is, since Asana moves no section that way", async () => {
 		const policy = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -242,16 +234,15 @@ rules:
 			path: "/sections/32",
 			body: { name: "Done", insert_before: "31" },
 		};
-		const { gate } = await setupGate(policy);
+		const { gate } = setupGate(policy);
 		await expect(gate.authorize(rename)).resolves.toBeDefined();
-		const { gate: reorder } = await setupGate(policy.replace("section:update", "section:reorder"));
+		const { gate: reorder } = setupGate(policy.replace("section:update", "section:reorder"));
 		await expect(reorder.authorize(rename)).rejects.toMatchObject({ status: 403 });
 	});
 
 	it("lets a `fields` allowlist grant dependencies and dependents", async () => {
-		const { gate } = await setupGate(`
+		const { gate } = setupGate(`
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }

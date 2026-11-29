@@ -41,9 +41,11 @@ interface ToolCall {
 /** Runs a gated request for a tool call, asking the person for confirmation when the policy requires it. */
 async function gated(
 	call: ToolCall,
-	request: ToolRequest,
+	build: () => ToolRequest,
 ): Promise<CallToolResult | InputRequiredResult> {
 	try {
+		// Building the request may refuse it (a tool that needs a workspace when there are several to mean).
+		const request = build();
 		return toToolResult(
 			await answer(call.gate, request, {
 				confirm: confirmHandlerFor(call.era, call.ctx, request),
@@ -88,7 +90,7 @@ function createAsanaGateServer(gate: Gate, options: ServerOptions): McpServer {
 					openWorldHint: true,
 				},
 			},
-			(args, ctx) => gated({ gate, ctx, era }, spec.request(args, gate.policy)),
+			(args, ctx) => gated({ gate, ctx, era }, () => spec.request(args, gate.policy)),
 		);
 	}
 	server.registerTool(
@@ -105,10 +107,12 @@ function createAsanaGateServer(gate: Gate, options: ServerOptions): McpServer {
 			annotations: { openWorldHint: true },
 		},
 		(args, ctx) =>
-			gated(
-				{ gate, ctx, era },
-				{ method: args.method, path: args.path, query: renderQuery(args.query), body: args.body },
-			),
+			gated({ gate, ctx, era }, () => ({
+				method: args.method,
+				path: args.path,
+				query: renderQuery(args.query),
+				body: args.body,
+			})),
 	);
 	server.registerTool(
 		"asana_operations",

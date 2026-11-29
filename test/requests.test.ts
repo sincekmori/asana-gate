@@ -5,13 +5,12 @@ import { describe, expect, it } from "vitest";
 import * as z from "zod";
 
 import type { GateRequest } from "../src/gate/gate.ts";
-import { type AnyToolSpec, type ToolRequest, TOOLS } from "../src/mcp/tools.ts";
 import type { Policy } from "../src/policy/types.ts";
 import { message, setupGate } from "./helpers/gate.ts";
+import { requestOf, toolNamed } from "./helpers/mcp.ts";
 
 const POLICY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -22,25 +21,10 @@ rules:
     apply: { attachment: { name: { prefix: "[AI] " } } }
 `;
 
-/** A tool that must exist. */
-function toolNamed(name: string): AnyToolSpec {
-	const found = TOOLS.find((spec) => spec.name === name);
-	if (found === undefined) {
-		throw new Error(`${name} is missing`);
-	}
-	return found;
-}
-
 /** What a tool's input schema holds against `input`; nothing when it takes it. */
 function problemsOf(name: string, input: unknown): string {
 	const parsed = toolNamed(name).input.safeParse(input);
 	return parsed.success ? "" : z.prettifyError(parsed.error);
-}
-
-/** The request a tool makes of `input`. */
-function requestOf(name: string, input: unknown, policy: Policy): ToolRequest {
-	const spec = toolNamed(name);
-	return spec.request(spec.input.parse(input), policy);
 }
 
 /** The request of asana_create_attachment for a link. */
@@ -52,24 +36,21 @@ const linkRequest = (parent: string, name: string, policy: Policy): GateRequest 
 	);
 
 /** The status of a GET of `path`. */
-async function statusOf(
-	gate: Awaited<ReturnType<typeof setupGate>>["gate"],
-	path: string,
-): Promise<number> {
+async function statusOf(gate: ReturnType<typeof setupGate>["gate"], path: string): Promise<number> {
 	const response = await gate.execute({ method: "GET", path });
 	return response.status;
 }
 
 describe("attachments", () => {
 	it("checks the members the form carries", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const response = await gate.execute(linkRequest("101", "exfil", gate.policy));
 		expect(response.status).toBe(400);
 		expect(message(response.body)).toContain("url may not be set");
 	});
 
 	it("sends the members as the policy shaped them", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const response = await gate.execute(linkRequest("107", "doc", gate.policy));
 		expect(response.status).toBe(201);
 		expect(fake.calls.find((call) => call.method === "POST")?.form?.name).toBe("[AI] doc");
@@ -86,8 +67,8 @@ describe("request bodies and paths", () => {
 		);
 	});
 
-	it("names the workspace for a task without a project or parent, an empty list included", async () => {
-		const { gate } = await setupGate(POLICY);
+	it("names the workspace for a task without a project or parent, an empty list included", () => {
+		const { gate } = setupGate(POLICY);
 		const sent = (input: Record<string, unknown>): unknown =>
 			requestOf("asana_create_task", { name: "x", ...input }, gate.policy).body;
 		expect(sent({ projects: [] })).toMatchObject({ workspace: "1" });
@@ -110,8 +91,8 @@ describe("request bodies and paths", () => {
 		expect(problemsOf("asana_create_tasks", { tasks: [{ name: "x" }] })).toBe("");
 	});
 
-	it("sends a search filter under the dotted name Asana gives it", async () => {
-		const { gate } = await setupGate(POLICY);
+	it("sends a search filter under the dotted name Asana gives it", () => {
+		const { gate } = setupGate(POLICY);
 		const sent = requestOf(
 			"asana_search_tasks",
 			{
@@ -130,8 +111,8 @@ describe("request bodies and paths", () => {
 		});
 	});
 
-	it("writes records in one batch, an action per record", async () => {
-		const { gate } = await setupGate(POLICY);
+	it("writes records in one batch, an action per record", () => {
+		const { gate } = setupGate(POLICY);
 		const records = [
 			{ name: "a", table: "71" },
 			{ name: "b", table: "71", custom_fields: { "5": "x" } },
@@ -153,8 +134,8 @@ describe("request bodies and paths", () => {
 		});
 	});
 
-	it("reads the notifications and the teams of a user in the governed workspace", async () => {
-		const { gate } = await setupGate(POLICY);
+	it("reads the notifications and the teams of a user in the only workspace the policy shows", () => {
+		const { gate } = setupGate(POLICY);
 		expect(requestOf("asana_list_notifications", { limit: 5 }, gate.policy)).toStrictEqual({
 			method: "GET",
 			path: "/users/me/notifications",
@@ -167,8 +148,8 @@ describe("request bodies and paths", () => {
 		});
 	});
 
-	it("reads a task and a project with the parts asked for, and alone otherwise", async () => {
-		const { gate } = await setupGate(POLICY);
+	it("reads a task and a project with the parts asked for, and alone otherwise", () => {
+		const { gate } = setupGate(POLICY);
 		expect(requestOf("asana_get_task", { task_gid: "101" }, gate.policy).include).toStrictEqual({});
 		const task = requestOf(
 			"asana_get_task",
@@ -194,7 +175,7 @@ describe("request bodies and paths", () => {
 	});
 
 	it("reads Asana's { data, options } envelope, and refuses other envelopes", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const enveloped = await gate.execute({
 			method: "POST",
 			path: "/tasks",
@@ -210,7 +191,7 @@ describe("request bodies and paths", () => {
 	});
 
 	it("answers a malformed path like an unknown route", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const paths = ["/tasks/%E0%A4%A", "/tasks/\uD800", "https://", "/tasks/%"];
 		const statuses = await Promise.all(paths.map((path) => statusOf(gate, path)));
 		expect(statuses).toStrictEqual([404, 404, 404, 404]);

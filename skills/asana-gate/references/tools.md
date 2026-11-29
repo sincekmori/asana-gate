@@ -12,6 +12,7 @@ Command line: `asana-gate task search`
 
 | Input                 | Command-line form                | Required | Meaning                                                                                                               |
 | --------------------- | -------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
+| `workspace`           | `--workspace <string>`           | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `text`                | `--text <string>`                | no       | Free-text query                                                                                                       |
 | `resource_subtype`    | `--resource-subtype <string>`    | no       | one of default_task, milestone, approval                                                                              |
 | `assignee_any`        | `--assignee-any <value,...>`     | no       | User gids, emails or "me"                                                                                             |
@@ -52,7 +53,7 @@ Command line: `asana-gate task list`
 | `section`         | `--section <string>`         | no       |                                                                                                                       |
 | `tag`             | `--tag <string>`             | no       |                                                                                                                       |
 | `assignee`        | `--assignee <string>`        | no       | User gid, email or "me" (needs workspace)                                                                             |
-| `workspace`       | `--workspace <string>`       | no       | Workspace gid; defaults to the policy's workspace                                                                     |
+| `workspace`       | `--workspace <string>`       | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `completed_since` | `--completed-since <string>` | no       | ISO date-time, or "now" for incomplete tasks only                                                                     |
 | `modified_since`  | `--modified-since <string>`  | no       | ISO 8601 date-time                                                                                                    |
 | `limit`           | `--limit <number>`           | no       | Page size (1-100)                                                                                                     |
@@ -97,7 +98,7 @@ Command line: `asana-gate task create`
 | `projects`         | `--projects <value,...>`      | no       | Project gids to add the task to                                                                                   |
 | `section`          | `--section <string>`          | no       | Section gid within the first project (requires projects)                                                          |
 | `parent`           | `--parent <string>`           | no       | Parent task gid (creates a subtask)                                                                               |
-| `workspace`        | `--workspace <string>`        | no       | Workspace gid; defaults to the policy's workspace                                                                 |
+| `workspace`        | `--workspace <string>`        | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                       |
 | `tags`             | `--tags <value,...>`          | no       |                                                                                                                   |
 | `followers`        | `--followers <value,...>`     | no       |                                                                                                                   |
 
@@ -439,7 +440,7 @@ Command line: `asana-gate project list`
 
 | Input        | Command-line form          | Required | Meaning                                                                                                               |
 | ------------ | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
-| `workspace`  | `--workspace <string>`     | no       | Workspace gid; defaults to the policy's workspace                                                                     |
+| `workspace`  | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `team`       | `--team <string>`          | no       |                                                                                                                       |
 | `archived`   | `--archived`               | no       |                                                                                                                       |
 | `limit`      | `--limit <number>`         | no       | Page size (1-100)                                                                                                     |
@@ -465,22 +466,22 @@ Creates a project in the workspace (and a team, in organizations).
 
 Command line: `asana-gate project create`
 
-| Input                  | Command-line form                 | Required | Meaning                                                                   |
-| ---------------------- | --------------------------------- | -------- | ------------------------------------------------------------------------- |
-| `name`                 | `--name <string>`                 | yes      |                                                                           |
-| `notes`                | `--notes <string>`                | no       |                                                                           |
-| `html_notes`           | `--html-notes <string>`           | no       |                                                                           |
-| `color`                | `--color <string>`                | no       | null clears it                                                            |
-| `due_on`               | `--due-on <string>`               | no       | null clears it                                                            |
-| `start_on`             | `--start-on <string>`             | no       | null clears it                                                            |
-| `public`               | `--public`                        | no       |                                                                           |
-| `privacy_setting`      | `--privacy-setting <string>`      | no       | one of public_to_workspace, private_to_team, private                      |
-| `default_access_level` | `--default-access-level <string>` | no       | What a member added later may do; one of admin, editor, commenter, viewer |
-| `default_view`         | `--default-view <string>`         | no       | one of list, board, calendar, timeline                                    |
-| `owner`                | `--owner <string>`                | no       | User gid, email, "me", or null for none; null clears it                   |
-| `custom_fields`        | `--custom-fields <json>`          | no       | Custom field values keyed by field gid (enum option gid, text, number, …) |
-| `workspace`            | `--workspace <string>`            | no       | Workspace gid; defaults to the policy's workspace                         |
-| `team`                 | `--team <string>`                 | no       |                                                                           |
+| Input                  | Command-line form                 | Required | Meaning                                                                                     |
+| ---------------------- | --------------------------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `name`                 | `--name <string>`                 | yes      |                                                                                             |
+| `notes`                | `--notes <string>`                | no       |                                                                                             |
+| `html_notes`           | `--html-notes <string>`           | no       |                                                                                             |
+| `color`                | `--color <string>`                | no       | null clears it                                                                              |
+| `due_on`               | `--due-on <string>`               | no       | null clears it                                                                              |
+| `start_on`             | `--start-on <string>`             | no       | null clears it                                                                              |
+| `public`               | `--public`                        | no       |                                                                                             |
+| `privacy_setting`      | `--privacy-setting <string>`      | no       | one of public_to_workspace, private_to_team, private                                        |
+| `default_access_level` | `--default-access-level <string>` | no       | What a member added later may do; one of admin, editor, commenter, viewer                   |
+| `default_view`         | `--default-view <string>`         | no       | one of list, board, calendar, timeline                                                      |
+| `owner`                | `--owner <string>`                | no       | User gid, email, "me", or null for none; null clears it                                     |
+| `custom_fields`        | `--custom-fields <json>`          | no       | Custom field values keyed by field gid (enum option gid, text, number, …)                   |
+| `workspace`            | `--workspace <string>`            | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one |
+| `team`                 | `--team <string>`                 | no       |                                                                                             |
 
 ## `asana_update_project` — Update project
 
@@ -649,12 +650,13 @@ Command line: `asana-gate status create`
 
 ## `asana_get_workspace` — Get workspace (read-only)
 
-Reads the workspace the policy governs.
+Reads a workspace of the token's user.
 
 Command line: `asana-gate workspace get`
 
 | Input        | Command-line form          | Required | Meaning                                                                                                               |
 | ------------ | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
+| `workspace`  | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `opt_fields` | `--opt-fields <value,...>` | no       | The fields each object carries besides its gid, in place of the default ones (Asana opt_fields, dotted paths allowed) |
 
 ## `asana_get_me` — Get current user (read-only)
@@ -675,7 +677,7 @@ Command line: `asana-gate user list`
 
 | Input        | Command-line form          | Required | Meaning                                                                                                               |
 | ------------ | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
-| `workspace`  | `--workspace <string>`     | no       | Workspace gid; defaults to the policy's workspace                                                                     |
+| `workspace`  | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `team`       | `--team <string>`          | no       |                                                                                                                       |
 | `limit`      | `--limit <number>`         | no       | Page size (1-100)                                                                                                     |
 | `offset`     | `--offset <string>`        | no       | Pagination token: next_page.offset of the previous page                                                               |
@@ -694,13 +696,14 @@ Command line: `asana-gate user get <user>`
 
 ## `asana_list_user_teams` — List a user's teams (read-only)
 
-Lists the teams a user belongs to.
+Lists the teams a user belongs to in a workspace (organizations only).
 
 Command line: `asana-gate user teams <user>`
 
 | Input        | Command-line form          | Required | Meaning                                                                                                               |
 | ------------ | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
 | `user`       | `<user>` (positional)      | yes      | User gid, email or "me"                                                                                               |
+| `workspace`  | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `limit`      | `--limit <number>`         | no       | Page size (1-100)                                                                                                     |
 | `offset`     | `--offset <string>`        | no       | Pagination token: next_page.offset of the previous page                                                               |
 | `opt_fields` | `--opt-fields <value,...>` | no       | The fields each object carries besides its gid, in place of the default ones (Asana opt_fields, dotted paths allowed) |
@@ -713,7 +716,7 @@ Command line: `asana-gate team list`
 
 | Input        | Command-line form          | Required | Meaning                                                                                                               |
 | ------------ | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
-| `workspace`  | `--workspace <string>`     | no       | Workspace gid; defaults to the policy's workspace                                                                     |
+| `workspace`  | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `limit`      | `--limit <number>`         | no       | Page size (1-100)                                                                                                     |
 | `offset`     | `--offset <string>`        | no       | Pagination token: next_page.offset of the previous page                                                               |
 | `opt_fields` | `--opt-fields <value,...>` | no       | The fields each object carries besides its gid, in place of the default ones (Asana opt_fields, dotted paths allowed) |
@@ -737,7 +740,7 @@ Command line: `asana-gate tag list`
 
 | Input        | Command-line form          | Required | Meaning                                                                                                               |
 | ------------ | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
-| `workspace`  | `--workspace <string>`     | no       | Workspace gid; defaults to the policy's workspace                                                                     |
+| `workspace`  | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `limit`      | `--limit <number>`         | no       | Page size (1-100)                                                                                                     |
 | `offset`     | `--offset <string>`        | no       | Pagination token: next_page.offset of the previous page                                                               |
 | `opt_fields` | `--opt-fields <value,...>` | no       | The fields each object carries besides its gid, in place of the default ones (Asana opt_fields, dotted paths allowed) |
@@ -748,12 +751,12 @@ Creates a tag in the workspace.
 
 Command line: `asana-gate tag create`
 
-| Input       | Command-line form      | Required | Meaning                                           |
-| ----------- | ---------------------- | -------- | ------------------------------------------------- |
-| `name`      | `--name <string>`      | yes      |                                                   |
-| `workspace` | `--workspace <string>` | no       | Workspace gid; defaults to the policy's workspace |
-| `color`     | `--color <string>`     | no       |                                                   |
-| `notes`     | `--notes <string>`     | no       |                                                   |
+| Input       | Command-line form      | Required | Meaning                                                                                     |
+| ----------- | ---------------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `name`      | `--name <string>`      | yes      |                                                                                             |
+| `workspace` | `--workspace <string>` | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one |
+| `color`     | `--color <string>`     | no       |                                                                                             |
+| `notes`     | `--notes <string>`     | no       |                                                                                             |
 
 ## `asana_list_portfolios` — List portfolios (read-only)
 
@@ -763,7 +766,7 @@ Command line: `asana-gate portfolio list`
 
 | Input        | Command-line form          | Required | Meaning                                                                                                               |
 | ------------ | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
-| `workspace`  | `--workspace <string>`     | no       | Workspace gid; defaults to the policy's workspace                                                                     |
+| `workspace`  | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `owner`      | `--owner <string>`         | no       | User gid or "me"                                                                                                      |
 | `limit`      | `--limit <number>`         | no       | Page size (1-100)                                                                                                     |
 | `offset`     | `--offset <string>`        | no       | Pagination token: next_page.offset of the previous page                                                               |
@@ -801,7 +804,7 @@ Command line: `asana-gate custom-field list`
 
 | Input        | Command-line form          | Required | Meaning                                                                                                               |
 | ------------ | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
-| `workspace`  | `--workspace <string>`     | no       | Workspace gid; defaults to the policy's workspace                                                                     |
+| `workspace`  | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `limit`      | `--limit <number>`         | no       | Page size (1-100)                                                                                                     |
 | `offset`     | `--offset <string>`        | no       | Pagination token: next_page.offset of the previous page                                                               |
 | `opt_fields` | `--opt-fields <value,...>` | no       | The fields each object carries besides its gid, in place of the default ones (Asana opt_fields, dotted paths allowed) |
@@ -812,17 +815,18 @@ Creates a custom field definition in the workspace, to put on a project or a tab
 
 Command line: `asana-gate custom-field create`
 
-| Input                   | Command-line form                  | Required | Meaning                                                                                   |
-| ----------------------- | ---------------------------------- | -------- | ----------------------------------------------------------------------------------------- |
-| `name`                  | `--name <string>`                  | yes      |                                                                                           |
-| `resource_subtype`      | `--type <string>`                  | yes      | one of text, number, date, enum, multi_enum, people, reference                            |
-| `description`           | `--description <string>`           | no       |                                                                                           |
-| `enum_options`          | `--enum-options <json>`            | no       | The options of an enum or multi_enum field                                                |
-| `precision`             | `--precision <number>`             | no       | Decimal places of a number field                                                          |
-| `format`                | `--format <string>`                | no       | How a number field shows; one of currency, identifier, percentage, custom, duration, none |
-| `currency_code`         | `--currency-code <string>`         | no       | ISO 4217 code, with the currency format                                                   |
-| `custom_label`          | `--custom-label <string>`          | no       | The label of the custom format                                                            |
-| `custom_label_position` | `--custom-label-position <string>` | no       | one of prefix, suffix                                                                     |
+| Input                   | Command-line form                  | Required | Meaning                                                                                     |
+| ----------------------- | ---------------------------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `workspace`             | `--workspace <string>`             | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one |
+| `name`                  | `--name <string>`                  | yes      |                                                                                             |
+| `resource_subtype`      | `--type <string>`                  | yes      | one of text, number, date, enum, multi_enum, people, reference                              |
+| `description`           | `--description <string>`           | no       |                                                                                             |
+| `enum_options`          | `--enum-options <json>`            | no       | The options of an enum or multi_enum field                                                  |
+| `precision`             | `--precision <number>`             | no       | Decimal places of a number field                                                            |
+| `format`                | `--format <string>`                | no       | How a number field shows; one of currency, identifier, percentage, custom, duration, none   |
+| `currency_code`         | `--currency-code <string>`         | no       | ISO 4217 code, with the currency format                                                     |
+| `custom_label`          | `--custom-label <string>`          | no       | The label of the custom format                                                              |
+| `custom_label_position` | `--custom-label-position <string>` | no       | one of prefix, suffix                                                                       |
 
 ## `asana_list_task_templates` — List task templates (read-only)
 
@@ -872,6 +876,7 @@ Command line: `asana-gate notification list`
 
 | Input        | Command-line form          | Required | Meaning                                                                                                               |
 | ------------ | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
+| `workspace`  | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `limit`      | `--limit <number>`         | no       | Page size (1-100)                                                                                                     |
 | `offset`     | `--offset <string>`        | no       | Pagination token: next_page.offset of the previous page                                                               |
 | `opt_fields` | `--opt-fields <value,...>` | no       | The fields each object carries besides its gid, in place of the default ones (Asana opt_fields, dotted paths allowed) |
@@ -882,9 +887,10 @@ Marks Inbox notifications of the token's user as read.
 
 Command line: `asana-gate notification mark-read`
 
-| Input               | Command-line form                 | Required | Meaning                  |
-| ------------------- | --------------------------------- | -------- | ------------------------ |
-| `notification_gids` | `--notification-gids <value,...>` | yes      | Notification gids (1-50) |
+| Input               | Command-line form                 | Required | Meaning                                                                                     |
+| ------------------- | --------------------------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `workspace`         | `--workspace <string>`            | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one |
+| `notification_gids` | `--notification-gids <value,...>` | yes      | Notification gids (1-50)                                                                    |
 
 ## `asana_mark_notifications_unread` — Mark notifications unread
 
@@ -892,9 +898,10 @@ Marks Inbox notifications of the token's user as unread.
 
 Command line: `asana-gate notification mark-unread`
 
-| Input               | Command-line form                 | Required | Meaning                  |
-| ------------------- | --------------------------------- | -------- | ------------------------ |
-| `notification_gids` | `--notification-gids <value,...>` | yes      | Notification gids (1-50) |
+| Input               | Command-line form                 | Required | Meaning                                                                                     |
+| ------------------- | --------------------------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `workspace`         | `--workspace <string>`            | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one |
+| `notification_gids` | `--notification-gids <value,...>` | yes      | Notification gids (1-50)                                                                    |
 
 ## `asana_list_agents` — List AI Teammates (read-only)
 
@@ -904,6 +911,7 @@ Command line: `asana-gate agent list`
 
 | Input        | Command-line form          | Required | Meaning                                                                                                               |
 | ------------ | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
+| `workspace`  | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `limit`      | `--limit <number>`         | no       | Page size (1-100)                                                                                                     |
 | `offset`     | `--offset <string>`        | no       | Pagination token: next_page.offset of the previous page                                                               |
 | `opt_fields` | `--opt-fields <value,...>` | no       | The fields each object carries besides its gid, in place of the default ones (Asana opt_fields, dotted paths allowed) |
@@ -927,6 +935,7 @@ Command line: `asana-gate table list`
 
 | Input        | Command-line form          | Required | Meaning                                                                                                               |
 | ------------ | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
+| `workspace`  | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `limit`      | `--limit <number>`         | no       | Page size (1-100)                                                                                                     |
 | `offset`     | `--offset <string>`        | no       | Pagination token: next_page.offset of the previous page                                                               |
 | `opt_fields` | `--opt-fields <value,...>` | no       | The fields each object carries besides its gid, in place of the default ones (Asana opt_fields, dotted paths allowed) |
@@ -961,9 +970,10 @@ Creates a table in the workspace.
 
 Command line: `asana-gate table create`
 
-| Input  | Command-line form | Required | Meaning |
-| ------ | ----------------- | -------- | ------- |
-| `name` | `--name <string>` | yes      |         |
+| Input       | Command-line form      | Required | Meaning                                                                                     |
+| ----------- | ---------------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `workspace` | `--workspace <string>` | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one |
+| `name`      | `--name <string>`      | yes      |                                                                                             |
 
 ## `asana_update_table` — Update table
 
@@ -1024,6 +1034,7 @@ Command line: `asana-gate record search`
 
 | Input               | Command-line form              | Required | Meaning                                                                                                               |
 | ------------------- | ------------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------- |
+| `workspace`         | `--workspace <string>`         | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `text`              | `--text <string>`              | no       | Text in the record's name                                                                                             |
 | `tables_any`        | `--tables-any <value,...>`     | no       |                                                                                                                       |
 | `tables_not`        | `--tables-not <value,...>`     | no       |                                                                                                                       |
@@ -1141,6 +1152,7 @@ Command line: `asana-gate find <query>`
 
 | Input           | Command-line form          | Required | Meaning                                                                                                               |
 | --------------- | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
+| `workspace`     | `--workspace <string>`     | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
 | `resource_type` | `--type <string>`          | yes      | one of task, project, user, tag, team, portfolio, goal, custom_field, project_template, agent, actor                  |
 | `query`         | `<query>` (positional)     | yes      |                                                                                                                       |
 | `count`         | `--count <number>`         | no       | Results to return (1-100)                                                                                             |

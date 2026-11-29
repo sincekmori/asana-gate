@@ -17,7 +17,7 @@ import { fieldAllowlist } from "../src/policy/fields.ts";
 import { parsePolicy } from "../src/policy/load.ts";
 import { type Policy, ruleLabel } from "../src/policy/types.ts";
 import { EXAMPLE, taskIn } from "./helpers/example-policy.ts";
-import { CONTEXT } from "./helpers/world.ts";
+import { ME } from "./helpers/world.ts";
 
 /** A bound on the example policy: no deletes, Backend read-only but for completing in Done, one field in Design System. */
 const USER = `
@@ -35,15 +35,12 @@ rules:
   - confirm: [task:create]
 `;
 
-const ALL_READ = "version: 1\nworkspace: '1'\nrules: [{ allow: [read] }]\n";
-const ALL_READ_BOUND = "version: 1\nrules: [{ allow: [read] }]\n";
-const TASK_READ = "version: 1\nworkspace: '1'\nrules: [{ allow: [task:read] }]\n";
-const TASK_READ_BOUND = "version: 1\nrules: [{ allow: [task:read] }]\n";
-const TEAM_READ = "version: 1\nworkspace: '1'\nrules: [{ allow: [team:read] }]\n";
+const ALL_READ = "version: 1\nrules: [{ allow: [read] }]\n";
+const TASK_READ = "version: 1\nrules: [{ allow: [task:read] }]\n";
+const TEAM_READ = "version: 1\nrules: [{ allow: [team:read] }]\n";
 
 const BASE_WITH_APPLY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -67,7 +64,7 @@ const source = (text: string, role: PolicySource["role"], path = `${role}.yaml`)
 /** The example policy bounded by {@link USER}. */
 const bounded = compilePolicies(
 	[source(EXAMPLE, "project", "policy.yaml"), source(USER, "user")],
-	CONTEXT,
+	ME,
 );
 
 const confirmers = (policy: Policy, facts: Facts, action: "task:create"): string[] =>
@@ -78,7 +75,7 @@ const appliedTo = (policy: Policy, facts: Facts): string =>
 
 /** What `check` warns about a policy made of the one project file `text`. */
 function warningsOf(text: string): string[] {
-	const policy = compilePolicies([source(text, "project")], CONTEXT);
+	const policy = compilePolicies([source(text, "project")], ME);
 	return policyWarnings(policy).map((finding) => finding.text);
 }
 
@@ -88,13 +85,10 @@ const IN_BACKEND = '  - where: { project: "21" }\n';
 
 /** Whether a policy made of the one project file with `rules` could ever allow deleting a section. */
 function grantsDelete(rules: string): boolean {
-	const text = `version: 1\nworkspace: "1"\nrules:\n${rules}`;
-	const policy = compilePolicies([source(text, "project")], CONTEXT);
+	const text = `version: 1\nrules:\n${rules}`;
+	const policy = compilePolicies([source(text, "project")], ME);
 	return grantedActions(policy).has("section:delete");
 }
-
-const describeLayers = (policy: Policy): string[] =>
-	policy.layers.map((layer) => `${layer.role}:${layer.otherWorkspace ?? ""}`);
 
 /** Which of task, project and team the policy lets a workspace-level object of that type be read as. */
 const readable = (policy: Policy): string =>
@@ -104,24 +98,15 @@ const readable = (policy: Policy): string =>
 
 describe("policy files bound each other", () => {
 	it("allows what every file allows: the narrower read wins whichever file holds it", () => {
-		const first = compilePolicies(
-			[source(ALL_READ, "project"), source(TASK_READ_BOUND, "user")],
-			CONTEXT,
-		);
-		const second = compilePolicies(
-			[source(TASK_READ, "project"), source(ALL_READ_BOUND, "user")],
-			CONTEXT,
-		);
+		const first = compilePolicies([source(ALL_READ, "project"), source(TASK_READ, "user")], ME);
+		const second = compilePolicies([source(TASK_READ, "project"), source(ALL_READ, "user")], ME);
 		expect(readable(first)).toBe("task");
 		expect(readable(second)).toBe("task");
 		expect([...grantedActions(first)]).toStrictEqual(["task:read"]);
 	});
 
 	it("allows nothing when the files allow nothing in common", () => {
-		const policy = compilePolicies(
-			[source(TEAM_READ, "project"), source(TASK_READ_BOUND, "user")],
-			CONTEXT,
-		);
+		const policy = compilePolicies([source(TEAM_READ, "project"), source(TASK_READ, "user")], ME);
 		expect(readable(policy)).toBe("");
 		expect(grantedActions(policy).size).toBe(0);
 		expect(policyWarnings(policy).map((finding) => finding.text)).toContain(
@@ -154,8 +139,8 @@ describe("policy files bound each other", () => {
 
 	it("does not count as granted a read that only a filter allows, which never decides one", () => {
 		const text =
-			"version: 1\nworkspace: '1'\nrules:\n  - where: { tag: '41' }\n    allow: [task:read, task:update]\n";
-		const policy = compilePolicies([source(text, "project")], CONTEXT);
+			"version: 1\nrules:\n  - where: { tag: '41' }\n    allow: [task:read, task:update]\n";
+		const policy = compilePolicies([source(text, "project")], ME);
 		expect([...grantedActions(policy)]).toStrictEqual(["task:update"]);
 	});
 
@@ -173,7 +158,7 @@ describe("policy files bound each other", () => {
 		expect(fieldAllowlist(policy, taskIn("22"), "task")).toStrictEqual(new Set(["completed"]));
 		expect(fieldAllowlist(policy, taskIn("21"), "task")).toBeUndefined();
 		expect(confirmers(policy, taskIn("21"), "task:create")).toStrictEqual(["user rules[5]"]);
-		expect(describeLayers(policy)).toStrictEqual(["user:", "project:"]);
+		expect(policy.layers.map((layer) => layer.role)).toStrictEqual(["user", "project"]);
 	});
 
 	it("lets the stronger file win an apply at equal specificity", () => {
@@ -183,39 +168,40 @@ describe("policy files bound each other", () => {
 				source(applying("user"), "user"),
 				source(applying("managed"), "managed"),
 			],
-			CONTEXT,
+			ME,
 		);
 		expect(appliedTo(policy, taskIn("21"))).toContain("[managed] ");
 		expect(appliedTo(policy, taskIn("21"))).not.toContain("[user] ");
 		expect(policy.layers.map((layer) => layer.role)).toStrictEqual(["user", "project", "managed"]);
 	});
 
-	it("keeps a file that names another workspace out of force, even one this token cannot see", () => {
+	it("has every file in force everywhere: one that speaks of a workspace alone says so in its rules", () => {
+		const elsewhere =
+			'version: 1\nrules: [{ allow: ["*"] }, { where: { workspace: "2" }, deny: ["*"] }]\n';
 		const policy = compilePolicies(
 			[
 				source(EXAMPLE, "project"),
-				source('version: 1\nworkspace: "2"\nrules: [{ deny: ["*"] }]\n', "user"),
-				source('version: 1\nworkspace: "1"\nrules: [{ allow: ["*"] }]\n', "managed"),
+				source(elsewhere, "user"),
+				source('version: 1\nrules: [{ allow: ["*"] }]\n', "managed"),
 			],
-			CONTEXT,
+			ME,
 		);
-		expect(describeLayers(policy)).toStrictEqual(["user:2", "project:", "managed:"]);
 		expect(isAllowed(policy, taskIn("21"), "task:update")).toBe(true);
-		expect(policyWarnings(policy).map((finding) => finding.text)).toContain(
-			"user.yaml governs workspace 2, not Acme (1), so it is not in force",
+		// A file whose only rule is about workspace 2 would allow nothing in workspace 1.
+		const silent = compilePolicies(
+			[
+				source(EXAMPLE, "project"),
+				source('version: 1\nrules: [{ where: { workspace: "2" }, deny: ["*"] }]\n', "user"),
+			],
+			ME,
 		);
+		expect(isAllowed(silent, taskIn("21"), "task:read")).toBe(false);
 	});
 
-	it("warns when the workspace itself cannot be read, which requests starting from it need", () => {
+	it("warns when no workspace of the token can be read, which requests starting from one need", () => {
 		const unreadable =
-			"workspace:read is not allowed at workspace level, so the requests that start from the workspace (workspace-wide lists and searches, typeahead, users) answer 404";
+			"workspace:read is allowed in none of the token's workspaces, so the requests that start from a workspace (workspace-wide lists and searches, typeahead, users) answer 404";
 		expect(warningsOf(TASK_READ)).toContain(unreadable);
 		expect(warningsOf(ALL_READ)).not.toContain(unreadable);
-	});
-
-	it("insists that the first policy file names its workspace", () => {
-		expect(() =>
-			compilePolicies([source("version: 1\nrules: []\n", "project", "p.yaml")], CONTEXT),
-		).toThrow("p.yaml: this policy must name its workspace");
 	});
 });

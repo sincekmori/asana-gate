@@ -8,10 +8,9 @@ import { FactsLoader } from "../src/gate/facts.ts";
 import { PortfolioIndex } from "../src/gate/portfolio-index.ts";
 import { compilePolicy } from "../src/policy/compile.ts";
 import { parsePolicy } from "../src/policy/load.ts";
-import { createFakeAsana } from "./helpers/fake-asana.ts";
 import { data, type Fake, setupGate } from "./helpers/gate.ts";
-import { requests } from "./helpers/requests.ts";
-import { CONTEXT } from "./helpers/world.ts";
+import { asked, requests } from "./helpers/requests.ts";
+import { ME } from "./helpers/world.ts";
 
 type Route = (url: URL) => Response;
 
@@ -29,7 +28,7 @@ function routed(routes: Record<string, Route>): AsanaClient {
 	return new AsanaClient({ token: "t", fetch, maxRetries: 0 });
 }
 
-const POLICY = `version: 1\nworkspace: "1"\nrules:\n  - allow: ["*"]\n`;
+const POLICY = `version: 1\nrules:\n  - allow: ["*"]\n`;
 
 /** Everything, except what is in the Secret project (23). */
 const SECRET_HIDDEN = `${POLICY}  - where: { project: "23" }\n    deny: ["*"]\n`;
@@ -37,26 +36,15 @@ const SECRET_HIDDEN = `${POLICY}  - where: { project: "23" }\n    deny: ["*"]\n`
 /** Everything, and more for what the Roadmap portfolio (81) holds, so that the portfolio is read. */
 const WITH_PORTFOLIO = `${POLICY}  - where: { portfolio: "81" }\n    confirm: [task:delete]\n`;
 
-/** A loader over the fake that derives every fact. */
-function loaderOver(fake: Fake): FactsLoader {
-	const policy = compilePolicy(parsePolicy(POLICY), CONTEXT);
-	const client = new AsanaClient({ token: "t", fetch: fake.fetch, maxRetries: 0 });
-	return new FactsLoader({ client, policy, allFacts: true });
-}
-
 /** Moves task 101 from the Backend project (21) to `project`, in Asana itself: the gate is not told. */
 function moveParent(fake: Fake, project: string): void {
 	fake.api("POST", "/tasks/101/removeProject", { project: "21" });
 	fake.api("POST", "/tasks/101/addProject", { project });
 }
 
-/** How often the gate asked Asana for `path`. */
-const asked = (fake: Fake, path: string): number =>
-	requests(fake).filter((request) => request === path).length;
-
 describe("what a request learns from Asana", () => {
 	it("is gone with it: the next request is judged by what Asana says then", async () => {
-		const { fake, gate } = await setupGate(SECRET_HIDDEN);
+		const { fake, gate } = setupGate(SECRET_HIDDEN);
 		const created = fake.api("POST", "/tasks", { name: "S", projects: ["21"], parent: "101" });
 		const path = `/tasks/${String(data(created.body).gid)}`;
 		const parentOf = async (): Promise<unknown> => {
@@ -70,8 +58,9 @@ describe("what a request learns from Asana", () => {
 	});
 
 	it("is asked for once, however often the request needs it, until the loader forgets", async () => {
-		const fake = createFakeAsana();
-		const loader = loaderOver(fake);
+		const { fake, gate } = setupGate(POLICY);
+		// A loader that derives every fact.
+		const loader = new FactsLoader({ client: gate.client, policy: gate.policy, allFacts: true });
 		const first = await loader.load("task", "104");
 		await Promise.all([loader.load("task", "104"), loader.load("task", "104")]);
 		// A subtask's own fetch carries its parent's placement.
@@ -84,7 +73,7 @@ describe("what a request learns from Asana", () => {
 	});
 
 	it("is asked for again once the request has written, to judge the answer", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const renamed = await gate.execute({
 			method: "PUT",
 			path: "/sections/31",
@@ -101,7 +90,7 @@ describe("what a request learns from Asana", () => {
 	});
 
 	it("holds a custom field's definition once for a request, in however many actions set the field", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const set = (...values: unknown[]): ReturnType<typeof gate.execute> => {
 			const actions = values.map((value) => ({
 				method: "put",
@@ -121,7 +110,7 @@ describe("what a request learns from Asana", () => {
 
 describe("the portfolios a policy names", () => {
 	it("are listed once for a request that places something, and again for the next", async () => {
-		const { fake, gate } = await setupGate(WITH_PORTFOLIO);
+		const { fake, gate } = setupGate(WITH_PORTFOLIO);
 		const tasks = { method: "GET", path: "/projects/21/tasks" } as const;
 		await expect(gate.execute(tasks)).resolves.toMatchObject({ status: 200 });
 		expect(asked(fake, "GET /portfolios/81/items")).toBe(1);
@@ -147,7 +136,7 @@ describe("probing an object of unknown type", () => {
 			"/projects/21": () =>
 				json(200, { data: { gid: "21", name: "P", workspace: { gid: "1" }, team: { gid: "11" } } }),
 		});
-		const policy = compilePolicy(parsePolicy(POLICY), CONTEXT);
+		const policy = compilePolicy(parsePolicy(POLICY), ME);
 		const loader = new FactsLoader({ client, policy });
 		const found = await loader.probe("61", ["goal", "section"]);
 		expect(found?.type).toBe("section");

@@ -3,7 +3,7 @@
 
 import { redactObject } from "../gate/shape.ts";
 import { stringOf } from "../json.ts";
-import { isVisible, workspaceFacts } from "../policy/evaluate.ts";
+import { isVisible, shownWorkspaces, workspaceFacts } from "../policy/evaluate.ts";
 import type { Policy } from "../policy/types.ts";
 import { BATCH_NOTE } from "./tools.ts";
 
@@ -18,17 +18,31 @@ const INSTRUCTIONS = `asana-gate puts a policy in front of the Asana API. Everyt
 - Only the curated tools the policy could ever allow are listed; asana_request reaches every other operation the policy permits. ${BATCH_NOTE}
 - Results are pages: pass next_page.offset back as offset to continue.`;
 
+/** Where the token's user works, for the instructions: the workspaces of theirs that the policy shows. */
+function workspacesOf(policy: Policy): string {
+	const shown = shownWorkspaces(policy).map(
+		(workspace) => `${JSON.stringify(workspace.name)} (gid ${workspace.gid})`,
+	);
+	const [only, ...others] = shown;
+	if (only === undefined) {
+		return "";
+	}
+	return others.length === 0
+		? ` They work in the workspace ${only}, which a tool that takes a workspace means when you name none.`
+		: ` They work in these workspaces: ${shown.join(", ")}; name the one you mean wherever a tool takes a workspace.`;
+}
+
 /**
- * Who every request runs as, for the instructions: the token's user, in the
- * governed workspace. The gids are always given, since the user references
- * in responses carry them anyway; the user's name and email only as far as
- * the policy would show them through `GET /users/me`.
+ * Who every request runs as, for the instructions: the token's user. The
+ * gid is always given, since the user references in responses carry it
+ * anyway; the user's name and email only as far as the policy would show
+ * them through `GET /users/me`.
  */
 function identityOf(policy: Policy): string {
-	const facts = workspaceFacts(policy.workspace);
-	const readable = isVisible(policy, facts, "workspace") && isVisible(policy, facts, "user");
 	const { me } = policy;
-	const shown = readable
+	// The user as `GET /users/me` judges them: in each of their workspaces.
+	const facts = { branches: me.workspaces.flatMap(({ gid }) => workspaceFacts(gid).branches) };
+	const shown = isVisible(policy, facts, "user")
 		? redactObject({ policy, facts }, "user", { name: me.name, email: me.email })
 		: {};
 	const name = stringOf(shown.name);
@@ -37,7 +51,7 @@ function identityOf(policy: Policy): string {
 		...[stringOf(shown.email)].filter((email) => email !== undefined),
 		`gid ${me.gid}`,
 	].join(", ");
-	return `- Every request runs as the Asana user the access token belongs to (${user}), in the workspace ${JSON.stringify(policy.workspaceName)} (gid ${policy.workspace}). A user reference with gid ${me.gid} in a response (assignee, created_by, followers, …) is that user, and "me" in a request names them.`;
+	return `- Every request runs as the Asana user the access token belongs to (${user}). A user reference with gid ${me.gid} in a response (assignee, created_by, followers, …) is that user, and "me" in a request names them.${workspacesOf(policy)}`;
 }
 
 /** The server's instructions under `policy`. */

@@ -2,16 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AsanaClient } from "../asana/client.ts";
-import { isAbsent } from "../asana/errors.ts";
 import type { QueryValue } from "../asana/query.ts";
-import { compilePolicies, governedWorkspace, type PolicySource } from "../policy/compile.ts";
+import { compilePolicies, type PolicySource } from "../policy/compile.ts";
 import { type Me, type Policy, PolicyError } from "../policy/types.ts";
-import { type AsanaObject, stringOf } from "./objects.ts";
+import { type AsanaObject, type Ref, refOf, refsOf, stringOf } from "./objects.ts";
 
 /**
- * What a policy leaves to Asana: who the token belongs to (the `me` a rule
- * may name) and what its workspace is called. Everything else a policy
- * names, it names by gid.
+ * What a policy leaves to Asana: who the token belongs to, the `me` a rule
+ * may name. Everything else a policy names, it names by gid; `init` lists
+ * objects by name only for a person to pick their gids from.
  */
 
 interface Named {
@@ -19,78 +18,50 @@ interface Named {
 	readonly name: string;
 }
 
-/** Where a listing comes from, and how much of it to read. */
-interface ListSource {
-	readonly path: string;
-	readonly query?: Record<string, QueryValue>;
-	/** Stop after this many picked items. */
-	readonly max?: number;
+/** `{ gid, name }` of a reference that carries both. */
+function named(ref: Ref | undefined): Named[] {
+	return ref?.name === undefined ? [] : [{ gid: ref.gid, name: ref.name }];
 }
 
-/** Reads a paginated listing, keeping what `pick` returns for each item. */
-async function collect<T>(
+/** The first `max` items of the listing at `path`, each with its name; an item without one is left out. */
+async function listNamed(
 	client: AsanaClient,
-	source: ListSource,
-	pick: (item: AsanaObject) => T | undefined,
-): Promise<T[]> {
-	const items: T[] = [];
-	const max = source.max ?? Number.POSITIVE_INFINITY;
-	for await (const item of client.paginate<AsanaObject>(source.path, source.query)) {
-		const picked = pick(item);
-		if (picked !== undefined) {
-			items.push(picked);
-		}
-		if (items.length >= max) {
+	path: string,
+	{ max, query = {} }: { readonly max: number; readonly query?: Record<string, QueryValue> },
+): Promise<Named[]> {
+	const found: Named[] = [];
+	for await (const item of client.paginate<AsanaObject>(path, { ...query, opt_fields: ["name"] })) {
+		found.push(...named(refOf(item)));
+		if (found.length >= max) {
 			break;
 		}
 	}
-	return items;
+	return found;
 }
 
-/** Picks `{ gid, name }` from an item that carries both. */
-function named(item: AsanaObject): Named | undefined {
-	const gid = stringOf(item.gid);
-	const name = stringOf(item.name);
-	return gid === undefined || name === undefined ? undefined : { gid, name };
-}
-
-/** Who the client's token belongs to. */
+/** Who the client's token belongs to, and the workspaces they are in. */
 async function whoAmI(client: AsanaClient): Promise<Me> {
-	const user = await client.get<AsanaObject>("/users/me", { opt_fields: ["name", "email"] });
+	const user = await client.get<AsanaObject>("/users/me", {
+		opt_fields: ["name", "email", "workspaces.name"],
+	});
 	const gid = stringOf(user.gid);
 	if (gid === undefined) {
 		throw new PolicyError("GET /users/me returned no gid");
 	}
 	const email = stringOf(user.email);
 	const name = stringOf(user.name);
-	return { gid, ...(email !== undefined && { email }), ...(name !== undefined && { name }) };
+	return {
+		gid,
+		...(email !== undefined && { email }),
+		...(name !== undefined && { name }),
+		workspaces: refsOf(user.workspaces).flatMap((workspace) => named(workspace)),
+	};
 }
 
-/** What the workspace a policy governs is called; one the token does not see is an error. */
-async function workspaceNamed(client: AsanaClient, gid: string): Promise<string> {
-	try {
-		const workspace = await client.get<AsanaObject>(`/workspaces/${encodeURIComponent(gid)}`, {
-			opt_fields: ["name"],
-		});
-		return stringOf(workspace.name) ?? gid;
-	} catch (error) {
-		if (isAbsent(error)) {
-			throw new PolicyError(
-				`workspace ${gid} was not found (deleted, or not visible to this token)`,
-			);
-		}
-		throw error;
-	}
-}
-
-/** The policy of `sources`, compiled for the client's token with what Asana tells of it. */
+/** The policy of `sources`, compiled for the user the client's token belongs to. */
 async function policyFor(client: AsanaClient, sources: readonly PolicySource[]): Promise<Policy> {
-	const [me, workspaceName] = await Promise.all([
-		whoAmI(client),
-		workspaceNamed(client, governedWorkspace(sources)),
-	]);
-	return compilePolicies(sources, { me, workspaceName });
+	return compilePolicies(sources, await whoAmI(client));
 }
 
-export { collect, named, policyFor, whoAmI };
-export type { ListSource, Named };
+export { listNamed, policyFor, whoAmI };
+export type { Named };

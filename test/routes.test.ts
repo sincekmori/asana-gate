@@ -8,7 +8,6 @@ import { type Fake, items, setupGate } from "./helpers/gate.ts";
 
 const PROJECT_ONLY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [workspace:read]
   - where: { project: "21" }
@@ -17,7 +16,6 @@ rules:
 
 const TEAM_ONLY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [workspace:read, user:read]
   - where: { team: "11" }
@@ -26,7 +24,6 @@ rules:
 
 const COMPLETED_FROZEN = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -52,7 +49,7 @@ function failingPuts(fake: Fake): typeof globalThis.fetch {
 
 describe("routes that reach the same objects", () => {
 	it("filters a workspace's lists item by item, whichever path names the workspace", async () => {
-		const { gate } = await setupGate(PROJECT_ONLY);
+		const { gate } = setupGate(PROJECT_ONLY);
 		await expect(gidsOf(gate, "/projects?workspace=1")).resolves.toStrictEqual(["21"]);
 		await expect(gidsOf(gate, "/workspaces/1/projects")).resolves.toStrictEqual(["21"]);
 		// Task 103 is also in project 23, which this policy does not let anyone read.
@@ -64,13 +61,13 @@ describe("routes that reach the same objects", () => {
 	});
 
 	it("filters a user's teams like the workspace's", async () => {
-		const { gate } = await setupGate(TEAM_ONLY);
+		const { gate } = setupGate(TEAM_ONLY);
 		await expect(gidsOf(gate, "/workspaces/1/teams")).resolves.toStrictEqual(["11"]);
 		await expect(gidsOf(gate, "/users/51/teams?organization=1")).resolves.toStrictEqual(["11"]);
 	});
 
 	it("names no object with an empty gid, `.` or `..`", async () => {
-		const { gate } = await setupGate(PROJECT_ONLY);
+		const { gate } = setupGate(PROJECT_ONLY);
 		const responses = await Promise.all(
 			["/users/.", "/users/%2E", "/tasks/.."].map((path) => gate.execute({ method: "GET", path })),
 		);
@@ -80,7 +77,7 @@ describe("routes that reach the same objects", () => {
 	});
 
 	it("forgets an object a write may have changed, even when Asana answers with an error", async () => {
-		const { gate } = await setupGate(COMPLETED_FROZEN, { fetch: failingPuts });
+		const { gate } = setupGate(COMPLETED_FROZEN, { fetch: failingPuts });
 		const completed = await gate.execute({
 			method: "PUT",
 			path: "/tasks/101",

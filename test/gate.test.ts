@@ -4,11 +4,11 @@
 import { describe, expect, it } from "vitest";
 
 import { type Body, data, items, message, setupGate } from "./helpers/gate.ts";
-import { fieldsSentTo } from "./helpers/requests.ts";
+import { fieldsSentTo, hiding } from "./helpers/requests.ts";
+import { IN_TWO } from "./helpers/world.ts";
 
 const POLICY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -22,6 +22,9 @@ rules:
     fields: { task: [completed, due_on] }
 `;
 
+/** The same policy with workspace 2 (Other) hidden. */
+const WITHOUT_OTHER = `${POLICY}${hiding("2")}`;
+
 /** A fresh fake Asana and a gate over it, per test. */
 function setup(): ReturnType<typeof setupGate> {
 	return setupGate(POLICY);
@@ -33,7 +36,7 @@ const batchBody = (body: Body, index: number): Body =>
 
 describe("gate", () => {
 	it("returns visible objects with their allowed actions", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const response = await gate.execute({ method: "GET", path: "/tasks/101" });
 		expect(response.status).toBe(200);
 		expect(data(response.body).name).toBe("T1");
@@ -43,7 +46,7 @@ describe("gate", () => {
 	});
 
 	it("answers like Asana's 404 for invisible objects, including multi-homed ones", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const hidden = await gate.execute({ method: "GET", path: "/tasks/102" });
 		expect(hidden.status).toBe(404);
 		expect(message(hidden.body)).toBe("task: Not a recognized ID: 102");
@@ -52,8 +55,8 @@ describe("gate", () => {
 		});
 	});
 
-	it("hides projects the policy denies, and workspaces other than the governed one", async () => {
-		const { gate } = await setup();
+	it("hides projects the policy denies, and a workspace it denies", async () => {
+		const { gate } = setupGate(WITHOUT_OTHER);
 		await expect(gate.execute({ method: "GET", path: "/projects/23" })).resolves.toMatchObject({
 			status: 404,
 		});
@@ -66,7 +69,7 @@ describe("gate", () => {
 	});
 
 	it("lets a subtask inherit its parent's placement without an extra request", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		// The placement comes with the loader's own fetch (parent.memberships.*); the fields
 		// name no parent, so this checks that fetch alone.
 		const response = await gate.execute({
@@ -80,7 +83,7 @@ describe("gate", () => {
 	});
 
 	it("judges a subtask's parent by the placement its own fetch carries", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		// The one read of the subtask carries the parent's placement beside the caller's fields.
 		const response = await gate.execute({
 			method: "GET",
@@ -93,7 +96,7 @@ describe("gate", () => {
 	});
 
 	it("refuses actions the policy does not allow with a 403 that names them", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		const rename = await gate.execute({ method: "PUT", path: "/tasks/105", body: { name: "x" } });
 		expect(rename.status).toBe(403);
 		expect(message(rename.body)).toContain("task:update is not permitted on task 105");
@@ -108,7 +111,7 @@ describe("gate", () => {
 	});
 
 	it("refuses deletes the policy does not grant", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		await expect(gate.execute({ method: "DELETE", path: "/tasks/107" })).resolves.toMatchObject({
 			status: 403,
 		});
@@ -116,7 +119,7 @@ describe("gate", () => {
 	});
 
 	it("enforces field allowlists on updates", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		await expect(
 			gate.execute({ method: "PUT", path: "/tasks/107", body: { completed: true } }),
 		).resolves.toMatchObject({ status: 200 });
@@ -134,7 +137,7 @@ describe("gate", () => {
 	});
 
 	it("filters lists, decorates items and asks Asana for the fields it needs", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		const response = await gate.execute({ method: "GET", path: "/projects/21/tasks" });
 		expect(response.status).toBe(200);
 		expect(items(response.body).map((t) => t.gid)).toStrictEqual(["101", "105"]);
@@ -151,7 +154,7 @@ describe("gate", () => {
 	});
 
 	it("refills a page that filtering emptied, keeping the pagination token", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		const response = await gate.execute({
 			method: "GET",
 			path: "/projects/21/tasks",
@@ -163,19 +166,24 @@ describe("gate", () => {
 	});
 
 	it("filters typeahead results and the workspace list", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const typeahead = await gate.execute({
 			method: "GET",
 			path: "/workspaces/1/typeahead",
 			query: { resource_type: "task", query: "T" },
 		});
 		expect(items(typeahead.body).map((t) => t.gid)).toStrictEqual(["101", "105", "107"]);
-		const workspaces = await gate.execute({ method: "GET", path: "/workspaces" });
-		expect(items(workspaces.body).map((w) => w.gid)).toStrictEqual(["1"]);
+		// The workspaces of a user in both are judged one by one, like the items of any list.
+		const { gate: both } = setupGate(POLICY, { me: IN_TWO });
+		const workspaces = await both.execute({ method: "GET", path: "/workspaces" });
+		expect(items(workspaces.body).map((w) => w.gid)).toStrictEqual(["1", "2"]);
+		const { gate: narrowed } = setupGate(WITHOUT_OTHER, { me: IN_TWO });
+		const shown = await narrowed.execute({ method: "GET", path: "/workspaces" });
+		expect(items(shown.body).map((w) => w.gid)).toStrictEqual(["1"]);
 	});
 
 	it("evaluates task creation where the task will live", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const ok = await gate.execute({
 			method: "POST",
 			path: "/tasks",
@@ -192,7 +200,7 @@ describe("gate", () => {
 	});
 
 	it("evaluates subtask creation under the parent", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		await expect(
 			gate.execute({ method: "POST", path: "/tasks/101/subtasks", body: { name: "sub" } }),
 		).resolves.toMatchObject({ status: 201 });
@@ -202,7 +210,7 @@ describe("gate", () => {
 	});
 
 	it("lets stories follow their task", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const list = await gate.execute({ method: "GET", path: "/tasks/101/stories" });
 		expect(items(list.body)[0]?.allowed_actions).toStrictEqual(["story:read", "story:create"]);
 		await expect(
@@ -214,7 +222,7 @@ describe("gate", () => {
 	});
 
 	it("refuses a whole batch when one action is refused, and post-processes each result otherwise", async () => {
-		const { fake, gate } = await setup();
+		const { fake, gate } = setup();
 		const refused = await gate.execute({
 			method: "POST",
 			path: "/batch",
@@ -243,7 +251,7 @@ describe("gate", () => {
 	});
 
 	it("passes Asana's own errors through untouched, sync token included", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const handshake = await gate.execute({
 			method: "GET",
 			path: "/events",
@@ -263,14 +271,14 @@ describe("gate", () => {
 	});
 
 	it("answers unknown routes like Asana", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const route = await gate.execute({ method: "GET", path: "/nope" });
 		expect(route.status).toBe(404);
 		expect(message(route.body)).toBe("No matching route for request");
 	});
 
 	it("explains visible objects and hides invisible ones", async () => {
-		const { gate } = await setup();
+		const { gate } = setup();
 		const { explanation } = await gate.explain("task", "105");
 		expect(explanation.visible).toBe(true);
 		expect(explanation.actions.find((d) => d.action === "task:update")?.allowed).toBe(false);
@@ -278,7 +286,7 @@ describe("gate", () => {
 	});
 
 	it("refuses a batch of more than fifty actions before planning any", async () => {
-		const { gate, fake } = await setup();
+		const { gate, fake } = setup();
 		const actions = Array.from({ length: 51 }, () => ({
 			method: "get",
 			relative_path: "/tasks/101",

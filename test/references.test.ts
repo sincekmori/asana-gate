@@ -3,20 +3,18 @@
 
 import { describe, expect, it } from "vitest";
 
-import { AsanaClient } from "../src/asana/client.ts";
 import { auditReferences } from "../src/cli/audit.ts";
 import { FactsLoader } from "../src/gate/facts.ts";
 import { compilePolicy } from "../src/policy/compile.ts";
 import { parsePolicy } from "../src/policy/load.ts";
 import { type Reference, referencesOf } from "../src/policy/references.ts";
-import { createFakeAsana } from "./helpers/fake-asana.ts";
-import type { Fake } from "./helpers/gate.ts";
-import { CONTEXT } from "./helpers/world.ts";
+import { customField, type Fake, setupGate } from "./helpers/gate.ts";
+import { asked } from "./helpers/requests.ts";
+import { ME } from "./helpers/world.ts";
 
 /** A policy of workspace 1 that allows reading, with `rules` after that. */
 const withRules = (rules: string): string => `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
 ${rules}`;
@@ -45,32 +43,28 @@ const unheld = (value: string): string[] => [
 const described = (reference: Reference): string =>
 	[reference.at, reference.resource, reference.gid, ...(reference.values ?? [])].join(" ");
 
-/** Makes a custom field of `subtype` in the fake; it takes gid 1001, the first a fresh fake gives. */
+/** Makes a custom field of `subtype` that takes tasks; it takes gid 1001, the first a fresh fake gives. */
 const field =
 	(subtype: string) =>
 	(fake: Fake): void => {
-		fake.api("POST", "/custom_fields", {
-			workspace: "1",
-			name: "Field",
-			resource_subtype: subtype,
-			input_restrictions: ["task"],
-		});
+		customField(fake, subtype, { takes: ["task"] });
 	};
 
 /** What `check` finds wrong with the objects `rules` name, in a fresh fake Asana once `prepare` has run. */
 async function problems(rules: string, prepare?: (fake: Fake) => void): Promise<string[]> {
-	const fake = createFakeAsana();
+	const { fake, gate } = setupGate(withRules(rules));
 	prepare?.(fake);
-	const client = new AsanaClient({ token: "test-token", fetch: fake.fetch, maxRetries: 0 });
-	const policy = compilePolicy(parsePolicy(withRules(rules)), CONTEXT);
-	const loader = new FactsLoader({ client, policy });
-	const { findings } = await auditReferences({ policy, loader, client });
+	const { policy } = gate;
+	const { findings } = await auditReferences({
+		policy,
+		loader: new FactsLoader({ client: gate.client, policy }),
+	});
 	return findings.map((finding) => finding.text);
 }
 
 describe("the objects a policy names", () => {
 	it("are those of a scope and of the constraints, a custom field with the values written for it", () => {
-		const policy = compilePolicy(parsePolicy(withRules(CONSTRAINED)), CONTEXT);
+		const policy = compilePolicy(parsePolicy(withRules(CONSTRAINED)), ME);
 		expect(referencesOf(policy).map((reference) => described(reference))).toStrictEqual([
 			"where.project project 21",
 			"where.custom_field custom_field 61 71 72",
@@ -101,6 +95,21 @@ describe("the objects a policy names", () => {
 		]);
 	});
 
+	it("are in the workspace their rule names, which is one of the token's own", async () => {
+		// The token is in workspace 1 alone; project 21 and Bob (52) are in it, and so is tag 41.
+		const rules = `
+  - where: { workspace: "1", project: "21", assignee: "52" }
+    allow: [task:create]
+    apply: { task: { tags: { add: ["41"] } } }
+  - where: { workspace: "2", project: "21" }
+    deny: [task:delete]
+`;
+		await expect(problems(rules)).resolves.toStrictEqual([
+			"rules[2].where.workspace 2: not found (deleted, or not visible to this token)",
+			"rules[2].where.project 21: not in the rule's workspace, so the rule never applies",
+		]);
+	});
+
 	it("hold the values written for them: an enum field its options, by gid", async () => {
 		const rules = `
   - where: { project: "21", custom_field: { "61": [AI, "71"] } }
@@ -123,5 +132,13 @@ describe("the objects a policy names", () => {
 			unheld("21"),
 		);
 		await expect(problems(holding("ready, 3"), field("text"))).resolves.toStrictEqual([]);
+	});
+
+	it("are read once each, with what tells the values a custom field holds", async () => {
+		const { fake, gate } = setupGate(withRules(CONSTRAINED));
+		const { policy } = gate;
+		await auditReferences({ policy, loader: new FactsLoader({ client: gate.client, policy }) });
+		// Field 61 is named in the scope and in a requirement, each with values.
+		expect(asked(fake, "GET /custom_fields/61")).toBe(1);
 	});
 });

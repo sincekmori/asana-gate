@@ -23,7 +23,7 @@ const JSON_SCHEMAS = {
 		id: POLICY_SCHEMA_URL,
 		title: "asana-gate policy",
 		description:
-			"An asana-gate policy: the one workspace it governs and the ordered rules that allow or deny actions in scopes.",
+			"An asana-gate policy: the rules that allow or deny actions in scopes, everywhere the token reaches.",
 	},
 	"settings.schema.json": {
 		schema: SettingsFileSchema,

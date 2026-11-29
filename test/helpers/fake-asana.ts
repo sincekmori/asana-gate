@@ -27,7 +27,7 @@ import { isObject } from "../../src/json.ts";
  * the Batch API. Any other operation answers 501, so a test that reaches one
  * fails instead of passing against a fake that does nothing.
  *
- * The world: workspaces 1 (Acme, governed) and 2; users 51 (Me, the token's
+ * The world: workspaces 1 (Acme) and 2 (Other); users 51 (Me, the token's
  * user) and 52 (Bob); teams 11 (Platform) and 12 (Design); projects 21
  * (Backend, sections 31 Backlog and 32 Done) and 22 (Design System, section
  * 33) of team 11, and 23 (Secret, section 34) of team 12; tags 41 (ai-ok) and
@@ -1307,6 +1307,14 @@ function eventsRoute({ query }: Incoming): Answer {
 				change: { field: "dependencies", action: "added", added_value: taskRef("102", "T2") },
 			},
 		);
+	}
+	if (query.get("sync") === "token-assignee") {
+		// A change naming a user, who lives at workspace level.
+		events.push({
+			resource: taskRef("101"),
+			action: "changed",
+			change: { field: "assignee", action: "changed", new_value: ref("user", "52") },
+		});
 	}
 	return { many: events, paged: false, extra: { sync: "token-2", has_more: false } };
 }

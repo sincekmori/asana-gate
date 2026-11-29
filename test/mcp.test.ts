@@ -175,7 +175,6 @@ describe("mcp server", () => {
 	it("tells the constraints in force where an object is, as the policy writes them", async () => {
 		const { client, close } = await setup(`
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -215,16 +214,18 @@ rules:
 	});
 
 	it("tells the agent whom it acts as, showing the user's name and email as the policy would", async () => {
-		const scoped = `version: 1\nworkspace: "1"\nrules:\n  - allow: [workspace:read]\n  - where: { project: "21" }\n    allow: [read]\n`;
-		const workspace = 'in the workspace "Acme" (gid 1)';
+		const scoped = `version: 1\nrules:\n  - allow: [workspace:read]\n  - where: { project: "21" }\n    allow: [read]\n`;
 		await expect(instructionsUnder()).resolves.toContain(
-			`the access token belongs to ("Me", me@acme.test, gid 51), ${workspace}`,
+			'the access token belongs to ("Me", me@acme.test, gid 51).',
+		);
+		await expect(instructionsUnder()).resolves.toContain(
+			'They work in the workspace "Acme" (gid 1)',
 		);
 		await expect(instructionsUnder(scoped)).resolves.toContain(
-			`the access token belongs to (gid 51), ${workspace}`,
+			"the access token belongs to (gid 51).",
 		);
 		await expect(
 			instructionsUnder(`${scoped}  - allow: [user:read]\n    redact: { user: [email] }\n`),
-		).resolves.toContain(`the access token belongs to ("Me", gid 51), ${workspace}`);
+		).resolves.toContain('the access token belongs to ("Me", gid 51).');
 	});
 });

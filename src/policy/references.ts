@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Resource } from "../catalog/resources.ts";
+import { FIELD_KEY } from "./compile-constraints.ts";
 import { REFERENCE_MEMBERS } from "./compile-values.ts";
 import type { FieldApplication, FieldRequirement } from "./constraints.ts";
 import type { CompiledConstraints, CompiledWhere, Policy } from "./types.ts";
@@ -21,6 +22,8 @@ interface Reference extends Named {
 	/** The rule's index in its policy file, and the file's layer. */
 	readonly rule: number;
 	readonly layer: number;
+	/** The rule's scope. */
+	readonly where: CompiledWhere;
 }
 
 /** The `where` members that name objects, the resource each names, and how to read them. */
@@ -29,6 +32,7 @@ const MEMBERS: readonly {
 	readonly resource: Resource;
 	readonly of: (where: CompiledWhere) => Iterable<string> | undefined;
 }[] = [
+	{ member: "workspace", resource: "workspace", of: (where) => where.workspaces },
 	{ member: "team", resource: "team", of: (where) => where.teams },
 	{ member: "portfolio", resource: "portfolio", of: (where) => where.portfolios },
 	{ member: "project", resource: "project", of: (where) => where.projects },
@@ -39,9 +43,6 @@ const MEMBERS: readonly {
 	{ member: "assignee", resource: "user", of: (where) => where.assignees },
 	{ member: "created_by", resource: "user", of: (where) => where.createdBy },
 ];
-
-/** The key of a custom field's constraints: `custom_fields.<gid>`. */
-const FIELD_KEY = "custom_fields.";
 
 /** The objects a scope names. */
 function scoped(where: CompiledWhere): Named[] {
@@ -107,6 +108,7 @@ function referencesOf(policy: Policy): Reference[] {
 				...named,
 				rule: rule.index,
 				layer: rule.layer,
+				where: rule.where,
 			});
 		}
 	}

@@ -125,7 +125,7 @@ async function shapeBody(
 	return { data, problems };
 }
 
-/** An object a request body names, with the types it may be of. */
+/** An object a request names in its query or body, with the types it may be of: it must be visible. */
 interface Named {
 	readonly gid: string;
 	readonly types: readonly Resource[];
@@ -169,4 +169,4 @@ function redactObject(scope: Scope, resource: Resource, object: Body): Body {
 }
 
 export { redactObject, referencesIn, shapeBody };
-export type { Scope, Shaped, ShapeTarget };
+export type { Named, Scope, Shaped, ShapeTarget };

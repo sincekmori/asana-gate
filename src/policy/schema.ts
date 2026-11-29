@@ -120,6 +120,9 @@ const LimitSchema = z
 
 /** The `where` clause of a rule: the scope it applies to. All keys are ANDed. */
 const WhereSchema = z.strictObject({
+	workspace: GidListSchema.optional().describe(
+		"Workspace(s): the workspace or organization and everything in it",
+	),
 	team: GidListSchema.optional().describe("Team(s): the team itself and every project in it"),
 	portfolio: GidListSchema.optional().describe(
 		"Portfolio(s): the portfolio itself and every project in it, including nested portfolios",
@@ -155,7 +158,7 @@ const WhereSchema = z.strictObject({
 const RuleSchema = z
 	.strictObject({
 		where: WhereSchema.optional().describe(
-			"The scope this rule applies to; omit for the whole workspace",
+			"The scope this rule applies to; omit for everything the token reaches, in whatever workspace",
 		),
 		allow: z.array(NonEmptyString).optional().describe("Actions to allow in this scope"),
 		deny: z.array(NonEmptyString).optional().describe("Actions to deny in this scope"),
@@ -210,9 +213,6 @@ const RuleSchema = z
 const PolicyFileSchema = z.strictObject({
 	$schema: z.string().optional(),
 	version: z.literal(1),
-	workspace: GidSchema.optional().describe(
-		"The gid of the one workspace this policy governs; a file that bounds the project's policy may leave it out and is then in force wherever that one is",
-	),
 	rules: z.array(RuleSchema).describe("The rules; order does not matter (specificity does)"),
 });
 

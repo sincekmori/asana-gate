@@ -10,11 +10,10 @@ import { isObject } from "../src/gate/objects.ts";
 import { matchRoute } from "../src/gate/router.ts";
 import { type AnyToolSpec, type ToolRequest, TOOLS } from "../src/mcp/tools.ts";
 import type { Policy } from "../src/policy/types.ts";
+import { ME } from "./helpers/world.ts";
 
 const POLICY: Policy = {
-	workspace: "1",
-	workspaceName: "Acme",
-	me: { gid: "51" },
+	me: ME,
 	layers: [{ file: "policy", role: "project" }],
 	rules: [],
 };

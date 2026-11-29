@@ -7,6 +7,7 @@ import { type Logger, silentLogger } from "../log.ts";
 import type { Policy } from "../policy/types.ts";
 import {
 	type ExecuteOptions,
+	type Explained,
 	type GateRequest,
 	type GateResponse,
 	Passage,
@@ -25,9 +26,10 @@ interface GateOptions {
 }
 
 /**
- * The gate in front of Asana: every request passes it on its own
- * ({@link Passage}), under one policy. Between requests it keeps nothing of
- * what Asana said, only how often each limited action ran.
+ * The gate in front of Asana: every request passes it on its own, or with
+ * the other requests of its tool call ({@link Passage}), under one policy.
+ * Between passages it keeps nothing of what Asana said, only how often each
+ * limited action ran.
  */
 class Gate {
 	public readonly policy: Policy;
@@ -49,7 +51,16 @@ class Gate {
 
 	/** Runs a request through the policy and Asana; refusals and Asana errors become responses. */
 	public execute(request: GateRequest, options: ExecuteOptions = {}): Promise<GateResponse> {
-		return new Passage(this.shared).execute(request, options);
+		return this.passage().execute(request, options);
+	}
+
+	/**
+	 * A passage for the requests that make up one call (a tool's request and
+	 * the parts it includes): what one of them learns from Asana serves the
+	 * others, as it would within one request, until one of them writes.
+	 */
+	public passage(): Pick<Passage, "execute"> {
+		return new Passage(this.shared);
 	}
 
 	/** Classifies and plans a request without sending it; throws a `GateError` when it is refused. */
@@ -63,7 +74,7 @@ class Gate {
 	}
 
 	/** How the policy treats one object, as an agent may ask ({@link Passage.explain}). */
-	public explain(type: Resource, gid: string): ReturnType<Passage["explain"]> {
+	public explain(type: Resource, gid: string): Promise<Explained> {
 		return new Passage(this.shared).explain(type, gid);
 	}
 }

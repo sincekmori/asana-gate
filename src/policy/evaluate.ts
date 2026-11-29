@@ -17,9 +17,12 @@ import { type CompiledRule, type CompiledWhere, compareSpecificity, type Policy 
 /**
  * One hierarchical placement of an object: the path from the workspace down
  * to it. A task that is multi-homed in several projects has one branch per
- * project; everything else has exactly one.
+ * project, and an object in several workspaces (a user) one per workspace;
+ * every branch must allow an action.
  */
 interface Branch {
+	/** The workspace the object is in here; none above every workspace (a request that names none). */
+	readonly workspace?: string;
 	readonly team?: string;
 	/** Every portfolio (transitively) containing the project, or the portfolio itself. */
 	readonly portfolios: ReadonlySet<string>;
@@ -45,7 +48,6 @@ interface ObjectState {
 
 /** Everything the policy can ask about an object. */
 interface Facts {
-	readonly workspace: string;
 	readonly branches: readonly Branch[];
 	/** Tags on the (underlying) task. */
 	readonly tags?: ReadonlySet<string>;
@@ -62,9 +64,9 @@ const EMPTY: ReadonlySet<string> = new Set();
 /** The branch of a workspace-level object. */
 const WORKSPACE_BRANCH: Branch = { portfolios: EMPTY, taskChain: [], unhomed: false };
 
-/** Facts of a workspace-level object (users, tags, custom field definitions, …). */
-function workspaceFacts(workspace: string): Facts {
-	return { workspace, branches: [WORKSPACE_BRANCH] };
+/** Facts of an object at the level of `workspace` (users, tags, custom field definitions, …), or above every workspace without one. */
+function workspaceFacts(workspace?: string): Facts {
+	return { branches: [{ ...WORKSPACE_BRANCH, ...(workspace !== undefined && { workspace }) }] };
 }
 
 function intersects(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
@@ -79,6 +81,7 @@ function intersects(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 function hierarchyMatches(where: CompiledWhere, branch: Branch): boolean {
 	const [self] = branch.taskChain;
 	return (
+		inScope(where.workspaces, branch.workspace) &&
 		inScope(where.teams, branch.team) &&
 		(where.portfolios === undefined || intersects(branch.portfolios, where.portfolios)) &&
 		inScope(where.projects, branch.project) &&
@@ -145,15 +148,11 @@ function applies(rule: CompiledRule, action: Action): boolean {
 	return rule.actions.has(action) && !(isFilterRule(rule) && verbOf(action) === "read");
 }
 
-/** The rules of each file in force; a policy without layers counts as one file. */
+/** The rules of each file; a policy without layers counts as one file. */
 function rulesOf(policy: Policy): readonly (readonly CompiledRule[])[] {
-	const perLayer = policy.layers
-		.map((layer, index) =>
-			layer.otherWorkspace === undefined
-				? policy.rules.filter((rule) => rule.layer === index)
-				: undefined,
-		)
-		.filter((rules) => rules !== undefined);
+	const perLayer = policy.layers.map((_layer, index) =>
+		policy.rules.filter((rule) => rule.layer === index),
+	);
 	return perLayer.length === 0 ? [policy.rules] : perLayer;
 }
 
@@ -198,7 +197,7 @@ interface Decision {
 
 /** Evaluates `action` for an object; every branch must allow it. */
 function decide(policy: Policy, facts: Facts, action: Action): Decision {
-	if (facts.workspace !== policy.workspace || facts.branches.length === 0) {
+	if (facts.branches.length === 0) {
 		return { action, allowed: false, branches: [] };
 	}
 	const branches = facts.branches.map((branch) =>
@@ -214,11 +213,18 @@ function isAllowed(policy: Policy, facts: Facts, action: Action): boolean {
 
 /**
  * Whether an object of `resource` is visible: its `read` action is allowed.
- * Resources without a `read` verb are visible whenever their container is.
+ * A resource without a `read` verb has nothing to hide.
  */
 function isVisible(policy: Policy, facts: Facts, resource: Resource): boolean {
 	const read = readActionOf(resource);
-	return read === undefined ? facts.workspace === policy.workspace : isAllowed(policy, facts, read);
+	return read === undefined || isAllowed(policy, facts, read);
+}
+
+/** The workspaces of the token's user that the policy shows, which a request may start from; with one of them, it is the one a request means that names none. */
+function shownWorkspaces(policy: Policy): Policy["me"]["workspaces"] {
+	return policy.me.workspaces.filter((workspace) =>
+		isVisible(policy, workspaceFacts(workspace.gid), "workspace"),
+	);
 }
 
 /** The actions of `resource` currently allowed on an object (empty when invisible). */
@@ -282,6 +288,7 @@ export {
 	isFilterRule,
 	isVisible,
 	rulesOf,
+	shownWorkspaces,
 	whereMatches,
 	WORKSPACE_BRANCH,
 	workspaceFacts,

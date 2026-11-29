@@ -3,32 +3,32 @@
 
 import { describe, expect, it } from "vitest";
 
-import { AsanaClient } from "../src/asana/client.ts";
 import { FactsLoader } from "../src/gate/facts.ts";
-import { Gate } from "../src/gate/gate.ts";
-import { compilePolicy } from "../src/policy/compile.ts";
-import { parsePolicy } from "../src/policy/load.ts";
-import { createFakeAsana } from "./helpers/fake-asana.ts";
+import type { Gate } from "../src/gate/gate.ts";
 import { type Fake, items, setupGate } from "./helpers/gate.ts";
 import {
+	asked,
 	fieldsSentTo,
 	PROJECT_POLICY,
 	requests,
 	TEAM_POLICY,
 	tracked,
 } from "./helpers/requests.ts";
-import { CONTEXT } from "./helpers/world.ts";
 
 /** A gate over the fake whose requests go through {@link tracked}. */
 function trackedGate(
 	policy: string,
 	failing?: ReadonlySet<string>,
 ): { fake: Fake; gate: Gate; concurrency: number[] } {
-	const fake = createFakeAsana();
-	const { fetch, concurrency } = tracked(fake.fetch, failing);
-	const client = new AsanaClient({ token: "t", fetch, maxRetries: 0 });
-	const compiled = compilePolicy(parsePolicy(policy), CONTEXT);
-	return { fake, gate: new Gate({ client, policy: compiled }), concurrency };
+	let concurrency: number[] = [];
+	const { fake, gate } = setupGate(policy, {
+		fetch: (made) => {
+			const wrapped = tracked(made.fetch, failing);
+			({ concurrency } = wrapped);
+			return wrapped.fetch;
+		},
+	});
+	return { fake, gate, concurrency };
 }
 
 /** The task members a policy reading nothing but placement does not need. */
@@ -46,7 +46,7 @@ const TASK_ATTRIBUTES = [
 
 describe("a task's team", () => {
 	it("is read from the membership, without fetching the project", async () => {
-		const { fake, gate } = await setupGate(TEAM_POLICY);
+		const { fake, gate } = setupGate(TEAM_POLICY);
 		const response = await gate.execute({ method: "GET", path: "/projects/21/tasks" });
 		expect(items(response.body).map((task) => task.gid)).toStrictEqual(["101", "105"]);
 		expect(requests(fake)).toStrictEqual(["GET /projects/21", "GET /projects/21/tasks"]);
@@ -56,7 +56,7 @@ describe("a task's team", () => {
 	});
 
 	it("is read from the project when Asana leaves it out of the membership", async () => {
-		const { fake, gate } = await setupGate(TEAM_POLICY, {
+		const { fake, gate } = setupGate(TEAM_POLICY, {
 			unhonoured: (_path, field) => field.endsWith("memberships.project.team"),
 		});
 		const response = await gate.execute({ method: "GET", path: "/projects/21/tasks" });
@@ -69,7 +69,7 @@ describe("a task's team", () => {
 	});
 
 	it("is neither asked for nor looked up when no rule names a team", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({ method: "GET", path: "/projects/21/tasks" });
 		expect(items(response.body).map((task) => task.gid)).toStrictEqual(["101", "105"]);
 		expect(requests(fake)).toStrictEqual(["GET /projects/21", "GET /projects/21/tasks"]);
@@ -79,7 +79,7 @@ describe("a task's team", () => {
 
 describe("the task members the gate asks for", () => {
 	it("are only those the policy's rules read", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		await gate.execute({ method: "GET", path: "/projects/21/tasks" });
 		const sent = fieldsSentTo(fake, "/projects/21/tasks");
 		expect(sent).toStrictEqual(
@@ -105,9 +105,8 @@ describe("the task members the gate asks for", () => {
 		["created_within: 7d", ["created_at"]],
 		["overdue: true", ["due_on", "due_at"]],
 	])("include what `where: { %s }` reads", async (where, members) => {
-		const { fake, gate } = await setupGate(`
+		const { fake, gate } = setupGate(`
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { ${where} }
@@ -118,10 +117,8 @@ rules:
 	});
 
 	it("are all asked for when explain shows every fact", async () => {
-		const fake = createFakeAsana();
-		const policy = compilePolicy(parsePolicy(PROJECT_POLICY), CONTEXT);
-		const client = new AsanaClient({ token: "t", fetch: fake.fetch, maxRetries: 0 });
-		const loader = new FactsLoader({ client, policy, allFacts: true });
+		const { fake, gate } = setupGate(PROJECT_POLICY);
+		const loader = new FactsLoader({ client: gate.client, policy: gate.policy, allFacts: true });
 		const loaded = await loader.load("task", "107");
 		expect(loaded?.facts).toMatchObject({
 			tags: new Set(["41"]),
@@ -133,6 +130,50 @@ rules:
 		expect(fieldsSentTo(fake, "/tasks/107")).toStrictEqual(
 			expect.arrayContaining([...TASK_ATTRIBUTES, "memberships.project.team"]),
 		);
+	});
+});
+
+/** {@link PROJECT_POLICY}, and nothing in an object whose name starts with "Secret". */
+const BY_NAME = `${PROJECT_POLICY}  - where: { name: { prefix: "Secret" } }\n    deny: ["*"]\n`;
+
+describe("what an answer tells of the objects it names", () => {
+	it("judges a project's team by the project", async () => {
+		const { fake, gate } = setupGate(TEAM_POLICY);
+		await gate.execute({ method: "GET", path: "/projects/21", query: { opt_fields: "name,team" } });
+		expect(requests(fake)).toStrictEqual(["GET /projects/21"]);
+	});
+
+	it("judges a task's sections by the task, loading them only for a rule that names a name", async () => {
+		const query = { opt_fields: "name,memberships.section" };
+		const plain = setupGate(PROJECT_POLICY);
+		await plain.gate.execute({ method: "GET", path: "/projects/21/tasks", query });
+		expect(requests(plain.fake)).toStrictEqual(["GET /projects/21", "GET /projects/21/tasks"]);
+		// A section selected alone carries no name to match the rule's by.
+		const named = setupGate(BY_NAME);
+		await named.gate.execute({ method: "GET", path: "/projects/21/tasks", query });
+		expect(requests(named.fake)).toContain("GET /sections/31");
+	});
+
+	it("does not ask again for an object a list brought, to place what it shows", async () => {
+		const { fake, gate } = setupGate(PROJECT_POLICY);
+		await gate.execute({
+			method: "GET",
+			path: "/workspaces/1/projects",
+			query: { opt_fields: "name,current_status_update" },
+		});
+		// Neither a project nor its status update is asked for again to place what the list shows.
+		expect(requests(fake)).toStrictEqual(["GET /workspaces/1/projects"]);
+	});
+
+	it("lists a portfolio once, however many of the portfolios the policy names hold it", async () => {
+		const { fake, gate } = setupGate(`${PROJECT_POLICY}  - where: { portfolio: ["81", "1001"] }
+    deny: [task:delete]
+`);
+		// Portfolio 1001, the first object a fresh fake makes, inside portfolio 81.
+		fake.api("POST", "/portfolios", { name: "Nested", workspace: "1" });
+		fake.api("POST", "/portfolios/81/addItem", { item: "1001" });
+		await gate.execute({ method: "GET", path: "/tasks/101" });
+		expect(asked(fake, "GET /portfolios/1001/items")).toBe(1);
 	});
 });
 

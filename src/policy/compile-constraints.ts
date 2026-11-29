@@ -58,6 +58,9 @@ function assertRequestMember(resource: Resource, member: string, label: string):
 const isNested = (value: unknown): value is Record<string, unknown> =>
 	isObject(value) && Object.keys(value).some((key) => isGid(key));
 
+/** The prefix of a custom field's member key: `custom_fields.<gid>`. */
+const FIELD_KEY = "custom_fields.";
+
 /** One compiled member entry of a `require` or `apply` block. */
 type MemberEntry<Out> = readonly [key: string, value: Out];
 
@@ -75,7 +78,7 @@ function compileMemberEntries<Out>(
 	}
 	// What a custom field takes is written as Asana takes it: the gid of an option or of an object, a text, a number.
 	return Object.entries(args.spec).map(([field, spec]) => [
-		`custom_fields.${field}`,
+		`${FIELD_KEY}${field}`,
 		compile(spec, `${label}.${field}`, (value) => value),
 	]);
 }
@@ -198,4 +201,4 @@ function compileFields(
 	return map;
 }
 
-export { assertRequestMember, compileConstraints, compileFields };
+export { assertRequestMember, compileConstraints, compileFields, FIELD_KEY };

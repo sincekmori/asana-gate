@@ -3,7 +3,22 @@
 
 import { describe, expect, it } from "vitest";
 
-import { type Body, data, type Fake, items, message, setupGate } from "./helpers/gate.ts";
+import {
+	type Body,
+	customField,
+	data,
+	type Fake,
+	items,
+	message,
+	setupGate,
+} from "./helpers/gate.ts";
+import {
+	fieldsSentTo,
+	notifications,
+	putNotification,
+	requests,
+	TASKS_ONLY,
+} from "./helpers/requests.ts";
 
 /**
  * Everything is readable but project 23, with its task 102; a project's
@@ -12,7 +27,6 @@ import { type Body, data, type Fake, items, message, setupGate } from "./helpers
  */
 const POLICY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
     redact: { project: [notes] }
@@ -23,31 +37,13 @@ rules:
     deny: ["*"]
 `;
 
-/** Tasks of project 22 only: its team, like everything else at workspace level, is not readable. */
-const TASKS_ONLY = `
-version: 1
-workspace: "1"
-rules:
-  - where: { project: "22" }
-    allow: ["task:*"]
-`;
-
 /** Puts a `reference` custom field on task 101 that names `gids`; the field's gid. */
-function refer(fake: Fake, gids: readonly string[]): string {
-	const field = fake.api("POST", "/custom_fields", {
-		workspace: "1",
-		name: "Related",
-		resource_subtype: "reference",
-		input_restrictions: ["task", "project"],
-	});
-	const gid = String(data(field.body).gid);
-	fake.api("PUT", "/tasks/101", { custom_fields: { [gid]: gids } });
-	return gid;
-}
+const refer = (fake: Fake, gids: readonly string[]): string =>
+	customField(fake, "reference", { value: gids });
 
 describe("references a custom field holds", () => {
 	it("removes the hidden objects a reference field names, and Asana's text for them", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const field = refer(fake, ["102", "23", "105"]);
 		const response = await gate.execute({ method: "GET", path: "/tasks/101" });
 		const [shown] = data(response.body).custom_fields as Body[];
@@ -60,7 +56,7 @@ describe("references a custom field holds", () => {
 	});
 
 	it("keeps Asana's text for a field that names no hidden object", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		refer(fake, ["105", "21"]);
 		const response = await gate.execute({
 			method: "GET",
@@ -80,7 +76,7 @@ describe("references a custom field holds", () => {
 	});
 
 	it("clears the text asked for without the references it names", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const field = refer(fake, ["102"]);
 		const response = await gate.execute({
 			method: "GET",
@@ -89,14 +85,11 @@ describe("references a custom field holds", () => {
 		});
 		// The gate asks for the references beside the text, and answers the caller's fields.
 		expect(data(response.body).custom_fields).toStrictEqual([{ gid: field, display_value: null }]);
-		const sent = fake.calls.find((call) => call.url.pathname.endsWith("/tasks/101"));
-		expect(sent?.url.searchParams.get("opt_fields")?.split(",")).toContain(
-			"custom_fields.reference_value",
-		);
+		expect(fieldsSentTo(fake, "/tasks/101")).toContain("custom_fields.reference_value");
 	});
 
 	it("removes them from the items of a list", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		refer(fake, ["102", "105"]);
 		const response = await gate.execute({
 			method: "GET",
@@ -113,7 +106,7 @@ describe("references a custom field holds", () => {
 
 describe("the objects a request names", () => {
 	it("answers a hidden object of any type a member may name as one that does not exist", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const events = (resource: string): ReturnType<typeof gate.execute> =>
 			gate.execute({ method: "GET", path: "/events", query: { resource } });
 		// `resource` may name a project, a task and more: the message tells neither the type nor the existence.
@@ -123,7 +116,7 @@ describe("the objects a request names", () => {
 	});
 
 	it("refuses a hidden object a reference custom field is set to, and sends nothing", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const field = refer(fake, []);
 		const set = (gid: string): ReturnType<typeof gate.execute> =>
 			gate.execute({
@@ -140,7 +133,7 @@ describe("the objects a request names", () => {
 	});
 
 	it("takes visible objects, named by one gid or a list of them", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const field = refer(fake, []);
 		const set = async (value: unknown): Promise<unknown> => {
 			const response = await gate.execute({
@@ -162,7 +155,7 @@ describe("the objects a request names", () => {
 	});
 
 	it("refuses a hidden object named by a new task", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const field = refer(fake, []);
 		const response = await gate.execute({
 			method: "POST",
@@ -174,7 +167,7 @@ describe("the objects a request names", () => {
 	});
 
 	it("takes whatever a reference field is set to for a name, a number or an object's gid too", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const field = refer(fake, []);
 		const set = (value: unknown): ReturnType<typeof gate.execute> =>
 			gate.execute({
@@ -190,7 +183,7 @@ describe("the objects a request names", () => {
 
 describe("references a membership holds", () => {
 	it("removes a hidden project and section from a visible task's memberships", async () => {
-		const { gate } = await setupGate(TASKS_ONLY);
+		const { gate } = setupGate(TASKS_ONLY);
 		const response = await gate.execute({ method: "GET", path: "/tasks/107" });
 		expect(response.status).toBe(200);
 		// As in `projects`, where the project is a reference of the task itself.
@@ -201,7 +194,7 @@ describe("references a membership holds", () => {
 	});
 
 	it("redacts a project read through a task's memberships as its own policy says", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		fake.api("PUT", "/projects/21", { notes: "project notes" });
 		const response = await gate.execute({
 			method: "GET",
@@ -214,7 +207,7 @@ describe("references a membership holds", () => {
 	});
 
 	it("removes a hidden team reached through a task's memberships", async () => {
-		const { gate } = await setupGate(`${TASKS_ONLY}
+		const { gate } = setupGate(`${TASKS_ONLY}
   - where: { project: "22" }
     allow: [project:read]
 `);
@@ -229,16 +222,16 @@ describe("references a membership holds", () => {
 	});
 
 	it("loads nothing to check what the answer leaves out", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		await gate.execute({ method: "GET", path: "/tasks/101", query: { opt_fields: "name" } });
 		// The gate asks for the task's memberships to place it, and cuts them back unchecked.
-		expect(fake.calls.map((call) => call.url.pathname)).toStrictEqual(["/api/1.0/tasks/101"]);
+		expect(requests(fake)).toStrictEqual(["GET /tasks/101"]);
 	});
 });
 
 describe("what events and notifications name", () => {
 	it("redacts the object an event names as its own policy says", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		fake.api("PUT", "/tasks/101", { notes: "task notes" });
 		const response = await gate.execute({
 			method: "GET",
@@ -249,7 +242,7 @@ describe("what events and notifications name", () => {
 	});
 
 	it("judges an event by the objects it names, whatever fields the caller selects", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/events",
@@ -257,30 +250,16 @@ describe("what events and notifications name", () => {
 		});
 		// The event of the hidden task 102 goes, though the caller left `resource` out.
 		expect(items(response.body)).toStrictEqual([{ action: "changed" }]);
-		const sent = fake.calls.find((call) => call.url.pathname.endsWith("/events"));
-		expect(sent?.url.searchParams.get("opt_fields")?.split(",")).toStrictEqual(
+		expect(fieldsSentTo(fake, "/events")).toStrictEqual(
 			expect.arrayContaining(["action", "resource", "parent"]),
 		);
 	});
 
 	it("judges a notification by its work objects, whatever fields the caller selects", async () => {
-		const { fake, gate } = await setupGate(POLICY);
-		const about = (gid: string, task: string): Body =>
-			fake.store.put({
-				gid,
-				resource_type: "notification",
-				is_read: false,
-				user: { gid: "51", resource_type: "user" },
-				workspace: { gid: "1", resource_type: "workspace" },
-				work_objects: [{ gid: task, resource_type: "task" }],
-			});
-		about("601", "101");
-		about("602", "102");
-		const response = await gate.execute({
-			method: "GET",
-			path: "/users/51/notifications",
-			query: { workspace: "1", opt_fields: "is_read" },
-		});
+		const { fake, gate } = setupGate(POLICY);
+		putNotification(fake, { gid: "601", task: "101" });
+		putNotification(fake, { gid: "602", task: "102" });
+		const response = await gate.execute(notifications("is_read"));
 		expect(items(response.body)).toStrictEqual([{ gid: "601", is_read: false }]);
 	});
 });

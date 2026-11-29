@@ -4,10 +4,10 @@
 import { describe, expect, it } from "vitest";
 
 import { type Body, data, type Fake, items, message, setupGate } from "./helpers/gate.ts";
+import { requests } from "./helpers/requests.ts";
 
 const POLICY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -49,7 +49,7 @@ const PARENT_SELECTIONS = [
 
 describe("nested references", () => {
 	it("removes a hidden parent from a visible subtask", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const gid = createTask(fake, { parent: "102" });
 		const response = await gate.execute({ method: "GET", path: `/tasks/${gid}` });
 		expect(response.status).toBe(200);
@@ -57,7 +57,7 @@ describe("nested references", () => {
 	});
 
 	it("removes a hidden parent whatever members of it the caller selects", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const gid = createTask(fake, { parent: "102" });
 		const response = await gate.execute({
 			method: "GET",
@@ -68,7 +68,7 @@ describe("nested references", () => {
 	});
 
 	it("removes a hidden parent a batch read's fields reach into", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const gid = createTask(fake, { parent: "102" });
 		const response = await gate.execute({
 			method: "POST",
@@ -87,7 +87,7 @@ describe("nested references", () => {
 	});
 
 	it("removes a hidden parent from the items of a list, whatever the gate asked for", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		const gid = createTask(fake, { parent: "102" });
 		const response = await gate.execute({
 			method: "GET",
@@ -100,7 +100,7 @@ describe("nested references", () => {
 	});
 
 	it("redacts a visible parent as its own policy says", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		// Asana names the parent compactly unless its members are selected.
 		const response = await gate.execute({
 			method: "GET",
@@ -115,7 +115,7 @@ describe("nested references", () => {
 	it.each(PARENT_SELECTIONS)(
 		"removes a parent that a rule hides by its tags, named $label",
 		async ({ query }) => {
-			const { fake, gate } = await setupGate(`${POLICY}
+			const { fake, gate } = setupGate(`${POLICY}
   - where: { project: "21", tag: "42" }
     deny: [task:read]
 `);
@@ -130,7 +130,7 @@ describe("nested references", () => {
 	it.each(PARENT_SELECTIONS)(
 		"removes a parent that a rule hides by its section, named $label",
 		async ({ query }) => {
-			const { fake, gate } = await setupGate(`${POLICY}
+			const { fake, gate } = setupGate(`${POLICY}
   - where: { project: "21", section: "32" }
     deny: [task:read]
 `);
@@ -147,7 +147,7 @@ describe("nested references", () => {
 	it.each(PARENT_SELECTIONS)(
 		"redacts a parent by a rule that names its tags, named $label",
 		async ({ query }) => {
-			const { fake, gate } = await setupGate(`${POLICY}
+			const { fake, gate } = setupGate(`${POLICY}
   - where: { tag: "41" }
     redact: { task: [name] }
 `);
@@ -162,7 +162,7 @@ describe("nested references", () => {
 	it.each(PARENT_SELECTIONS)(
 		"judges a parent without a project of its own by the placement above it, named $label",
 		async ({ query }) => {
-			const { fake, gate } = await setupGate(`${POLICY}
+			const { fake, gate } = setupGate(`${POLICY}
   - where: { unhomed: true }
     deny: [task:read]
 `);
@@ -177,7 +177,7 @@ describe("nested references", () => {
 
 describe("lists", () => {
 	it("never refills a page beyond the requested limit", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		// Backlog (31) lists 103 (hidden), 101 and the new task; Done (32) lists 105.
 		const gid = createTask(fake);
 		const response = await gate.execute({
@@ -189,7 +189,7 @@ describe("lists", () => {
 	});
 
 	it("keeps typeahead results whose fields the caller selects", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/workspaces/1/typeahead",
@@ -199,7 +199,7 @@ describe("lists", () => {
 	});
 
 	it("asks Asana for the names that name filters on projects need", async () => {
-		const { fake, gate } = await setupGate(POLICY);
+		const { fake, gate } = setupGate(POLICY);
 		await gate.execute({
 			method: "GET",
 			path: "/workspaces/1/projects",
@@ -210,9 +210,8 @@ describe("lists", () => {
 	});
 
 	it("applies a limit on reads to list requests", async () => {
-		const { gate } = await setupGate(`
+		const { gate } = setupGate(`
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
     limit: { "task:read": { max: 1, per: 1h } }
@@ -223,7 +222,7 @@ rules:
 	});
 
 	it("refuses a search that names a hidden project, like one that names none", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const hidden = await gate.execute({
 			method: "GET",
 			path: "/workspaces/1/tasks/search",
@@ -241,7 +240,7 @@ rules:
 
 describe("events", () => {
 	it("keeps deleted events of visible parents and clears changes naming hidden objects", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/events",
@@ -257,7 +256,7 @@ describe("events", () => {
 	});
 
 	it("clears a change naming a hidden object by the members the caller selects", async () => {
-		const { gate } = await setupGate(POLICY);
+		const { gate } = setupGate(POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/events",
@@ -269,5 +268,25 @@ describe("events", () => {
 		});
 		const changes = items(response.body).map((event) => event.change as Body | undefined);
 		expect(changes.at(-1)?.added_value).toBeNull();
+	});
+
+	it("keeps a change naming an object at workspace level, as a visible object keeps what it names", async () => {
+		const { fake, gate } = setupGate(`
+version: 1
+rules:
+  - where: { project: "21" }
+    allow: [read]
+`);
+		const response = await gate.execute({
+			method: "GET",
+			path: "/events",
+			query: { resource: "21", sync: "token-assignee" },
+		});
+		expect(items(response.body).at(-1)?.change).toStrictEqual({
+			field: "assignee",
+			action: "changed",
+			new_value: { gid: "52", name: "Bob", resource_type: "user" },
+		});
+		expect(requests(fake).some((sent) => sent.includes("/users/"))).toBe(false);
 	});
 });

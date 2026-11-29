@@ -10,10 +10,11 @@ import type { HttpMethod } from "../catalog/operation-spec.ts";
 import { type OperationId, OPERATIONS } from "../catalog/operations.gen.ts";
 import type { Action } from "../catalog/resources.ts";
 import { SCHEMAS } from "../catalog/schemas.gen.ts";
+import { missingInput } from "../gate/errors.ts";
 import type { ExecuteOptions, Gate, GateRequest, GateResponse } from "../gate/gate.ts";
 import { isObject } from "../gate/objects.ts";
 import { fillPath } from "../gate/router.ts";
-import { grantedActions } from "../policy/evaluate.ts";
+import { grantedActions, shownWorkspaces } from "../policy/evaluate.ts";
 import { GidSchema } from "../policy/schema.ts";
 import type { Policy } from "../policy/types.ts";
 
@@ -55,21 +56,24 @@ interface ToolRequest extends GateRequest {
  * once it succeeded, each gated like a request of its own, and their `data`
  * joins its own under their names; `null` stands for a part the policy or
  * Asana refused, so the answer says it is missing rather than empty. Nobody
- * is asked to confirm a part: one that needs it is refused.
+ * is asked to confirm a part: one that needs it is refused. All of them
+ * pass the gate together ({@link Gate.passage}), so the objects the request
+ * read are not asked for again to place its parts.
  */
 async function answer(
 	gate: Gate,
 	{ include, ...request }: ToolRequest,
 	options: ExecuteOptions = {},
 ): Promise<GateResponse> {
-	const response = await gate.execute(request, options);
+	const passage = gate.passage();
+	const response = await passage.execute(request, options);
 	const { data } = response.body;
 	if (include === undefined || response.status >= 400 || !isObject(data)) {
 		return response;
 	}
 	const parts = await Promise.all(
 		Object.entries(include).map(async ([key, part]) => {
-			const { status, body } = await gate.execute(part);
+			const { status, body } = await passage.execute(part);
 			return [key, status < 400 ? (body.data ?? null) : null] as const;
 		}),
 	);
@@ -101,7 +105,9 @@ const Offset = z
 	.string()
 	.optional()
 	.describe("Pagination token: next_page.offset of the previous page");
-const Workspace = Gid.optional().describe("Workspace gid; defaults to the policy's workspace");
+const Workspace = Gid.optional().describe(
+	"Workspace gid; without it, the workspace of the token's user when the policy shows only one",
+);
 const CustomFields = z
 	.record(z.string(), z.unknown())
 	.optional()
@@ -261,6 +267,27 @@ const taskCounts = (project: string): GateRequest =>
 	get(`/projects/${project}/task_counts`, { opt_fields: TASK_COUNTS });
 
 /**
+ * The workspace a request is made in: the one the input names, else the
+ * only workspace of the token's user that the policy shows. With several to
+ * choose from, or none, the request is refused for naming none.
+ */
+function workspaceOf(policy: Policy, named: unknown): string {
+	if (typeof named === "string") {
+		return named;
+	}
+	const shown = shownWorkspaces(policy);
+	const [only, ...others] = shown;
+	if (only !== undefined && others.length === 0) {
+		return only.gid;
+	}
+	const choice =
+		shown.length === 0
+			? "the policy shows no workspace of the token's user"
+			: `name one of ${shown.map((workspace) => `${workspace.gid} (${workspace.name})`).join(", ")}`;
+	throw missingInput("workspace", choice);
+}
+
+/**
  * A tool as written: `needs` defaults to the action its operation is
  * classified as, and `request` to the operation itself, with the input
  * members named like its path parameters in the path and the others as its
@@ -278,9 +305,9 @@ function operationRequest(operation: OperationId): (args: object, policy: Policy
 	const named = new Map(queryParams.map((param) => [param.replaceAll(".", "_"), param]));
 	return (args, policy) => {
 		const { workspace, ...rest } = args as Record<string, unknown>;
-		// A path below the workspace is below the governed one unless the input names it.
+		// A path below a workspace is below the one the input names, or the only one there is to mean.
 		const input = ofWorkspace
-			? { workspace_gid: workspace ?? policy.workspace, ...rest }
+			? { workspace_gid: workspaceOf(policy, workspace), ...rest }
 			: (args as Record<string, unknown>);
 		// The path members are gids, which the input schema checks.
 		const filled = fillPath(path, input as Record<string, string>);
@@ -333,7 +360,7 @@ function createTask(
 		parent,
 		memberships:
 			section !== undefined && first !== undefined ? [{ project: first, section }] : undefined,
-		workspace: placed ? workspace : (workspace ?? policy.workspace),
+		workspace: placed ? workspace : workspaceOf(policy, workspace),
 	});
 }
 
@@ -455,6 +482,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 			"Full-text and filtered task search in the workspace (Asana Search API; paid plans only). Results are limited to tasks the policy makes visible.",
 		readOnly: true,
 		input: z.object({
+			workspace: Workspace,
 			text: z.string().optional().describe("Free-text query"),
 			resource_subtype: TaskSubtype.optional(),
 			assignee_any: UserFilter,
@@ -514,7 +542,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 				tag: args.tag,
 				assignee: args.assignee,
 				workspace:
-					args.assignee === undefined ? args.workspace : (args.workspace ?? policy.workspace),
+					args.assignee === undefined ? args.workspace : workspaceOf(policy, args.workspace),
 				completed_since: args.completed_since,
 				modified_since: args.modified_since,
 				...page(args),
@@ -858,7 +886,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 		}),
 		request: (args, policy) =>
 			get("/projects", {
-				workspace: args.team === undefined ? (args.workspace ?? policy.workspace) : args.workspace,
+				workspace: args.team === undefined ? workspaceOf(policy, args.workspace) : args.workspace,
 				team: args.team,
 				archived: args.archived,
 				...page(args),
@@ -904,7 +932,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 			team: Gid.optional(),
 		}),
 		request: (args, policy) =>
-			send("POST", "/projects", { ...args, workspace: args.workspace ?? policy.workspace }),
+			send("POST", "/projects", { ...args, workspace: workspaceOf(policy, args.workspace) }),
 	}),
 	tool({
 		name: "asana_update_project",
@@ -1050,9 +1078,9 @@ const TOOLS: readonly AnyToolSpec[] = [
 		operation: "getWorkspace",
 		cli: { noun: "workspace", verb: "get" },
 		title: "Get workspace",
-		description: "Reads the workspace the policy governs.",
+		description: "Reads a workspace of the token's user.",
 		readOnly: true,
-		input: z.object({ opt_fields: OptFields }),
+		input: z.object({ workspace: Workspace, opt_fields: OptFields }),
 	}),
 	tool({
 		name: "asana_get_me",
@@ -1080,7 +1108,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 		}),
 		request: (args, policy) =>
 			get("/users", {
-				workspace: args.team === undefined ? (args.workspace ?? policy.workspace) : undefined,
+				workspace: args.team === undefined ? workspaceOf(policy, args.workspace) : undefined,
 				team: args.team,
 				...page(args),
 			}),
@@ -1093,23 +1121,26 @@ const TOOLS: readonly AnyToolSpec[] = [
 		description: "Reads a user by gid or email.",
 		readOnly: true,
 		input: z.object({ user: User, opt_fields: OptFields }),
-		request: (args, policy) =>
-			get(`/users/${encodeURIComponent(args.user)}`, {
-				workspace: policy.workspace,
-				opt_fields: args.opt_fields,
-			}),
+		request: (args) =>
+			get(`/users/${encodeURIComponent(args.user)}`, { opt_fields: args.opt_fields }),
 	}),
 	tool({
 		name: "asana_list_user_teams",
 		operation: "getTeamsForUser",
 		cli: { noun: "user", verb: "teams", positional: ["user"] },
 		title: "List a user's teams",
-		description: "Lists the teams a user belongs to.",
+		description: "Lists the teams a user belongs to in a workspace (organizations only).",
 		readOnly: true,
-		input: z.object({ user: User, limit: Limit, offset: Offset, opt_fields: OptFields }),
-		request: ({ user, ...rest }, policy) =>
+		input: z.object({
+			user: User,
+			workspace: Workspace,
+			limit: Limit,
+			offset: Offset,
+			opt_fields: OptFields,
+		}),
+		request: ({ user, workspace, ...rest }, policy) =>
 			get(`/users/${encodeURIComponent(user)}/teams`, {
-				organization: policy.workspace,
+				organization: workspaceOf(policy, workspace),
 				...page(rest),
 			}),
 	}),
@@ -1170,7 +1201,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 		}),
 		request: (args, policy) =>
 			get("/portfolios", {
-				workspace: args.workspace ?? policy.workspace,
+				workspace: workspaceOf(policy, args.workspace),
 				owner: args.owner ?? "me",
 				...page(args),
 			}),
@@ -1210,6 +1241,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 		description:
 			"Creates a custom field definition in the workspace, to put on a project or a table.",
 		input: z.object({
+			workspace: Workspace,
 			name: z.string(),
 			resource_subtype: z.enum([
 				"text",
@@ -1235,7 +1267,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 			custom_label_position: z.enum(["prefix", "suffix"]).optional(),
 		}),
 		request: (args, policy) =>
-			send("POST", "/custom_fields", { ...args, workspace: policy.workspace }),
+			send("POST", "/custom_fields", { ...args, workspace: workspaceOf(policy, args.workspace) }),
 	}),
 	// ---- templates ----
 	tool({
@@ -1294,9 +1326,9 @@ const TOOLS: readonly AnyToolSpec[] = [
 		description:
 			"Lists the Inbox notifications of the token's user; one shows only when the policy shows every object it is about.",
 		readOnly: true,
-		input: z.object({ limit: Limit, offset: Offset, opt_fields: OptFields }),
-		request: (args, policy) =>
-			get("/users/me/notifications", { workspace: policy.workspace, ...page(args) }),
+		input: z.object({ workspace: Workspace, limit: Limit, offset: Offset, opt_fields: OptFields }),
+		request: ({ workspace, ...rest }, policy) =>
+			get("/users/me/notifications", { workspace: workspaceOf(policy, workspace), ...page(rest) }),
 	}),
 	tool({
 		name: "asana_mark_notifications_read",
@@ -1305,10 +1337,10 @@ const TOOLS: readonly AnyToolSpec[] = [
 		title: "Mark notifications read",
 		description: "Marks Inbox notifications of the token's user as read.",
 		idempotent: true,
-		input: z.object({ notification_gids: NotificationGids }),
-		request: ({ notification_gids }, policy) =>
+		input: z.object({ workspace: Workspace, notification_gids: NotificationGids }),
+		request: ({ workspace, notification_gids }, policy) =>
 			send("POST", "/users/me/notifications/markRead", {
-				workspace: policy.workspace,
+				workspace: workspaceOf(policy, workspace),
 				notification_gids,
 			}),
 	}),
@@ -1319,10 +1351,10 @@ const TOOLS: readonly AnyToolSpec[] = [
 		title: "Mark notifications unread",
 		description: "Marks Inbox notifications of the token's user as unread.",
 		idempotent: true,
-		input: z.object({ notification_gids: NotificationGids }),
-		request: ({ notification_gids }, policy) =>
+		input: z.object({ workspace: Workspace, notification_gids: NotificationGids }),
+		request: ({ workspace, notification_gids }, policy) =>
 			send("POST", "/users/me/notifications/markUnread", {
-				workspace: policy.workspace,
+				workspace: workspaceOf(policy, workspace),
 				notification_gids,
 			}),
 	}),
@@ -1334,7 +1366,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 		title: "List AI Teammates",
 		description: "Lists the AI Teammates (agents) of the workspace.",
 		readOnly: true,
-		input: z.object({ limit: Limit, offset: Offset, opt_fields: OptFields }),
+		input: z.object({ workspace: Workspace, limit: Limit, offset: Offset, opt_fields: OptFields }),
 	}),
 	tool({
 		name: "asana_get_agent",
@@ -1353,7 +1385,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 		title: "List tables",
 		description: "Lists the tables of the workspace.",
 		readOnly: true,
-		input: z.object({ limit: Limit, offset: Offset, opt_fields: OptFields }),
+		input: z.object({ workspace: Workspace, limit: Limit, offset: Offset, opt_fields: OptFields }),
 	}),
 	tool({
 		name: "asana_get_table",
@@ -1379,8 +1411,9 @@ const TOOLS: readonly AnyToolSpec[] = [
 		cli: { noun: "table", verb: "create" },
 		title: "Create table",
 		description: "Creates a table in the workspace.",
-		input: z.object({ name: z.string() }),
-		request: (args, policy) => send("POST", "/tables", { ...args, workspace: policy.workspace }),
+		input: z.object({ workspace: Workspace, name: z.string() }),
+		request: (args, policy) =>
+			send("POST", "/tables", { ...args, workspace: workspaceOf(policy, args.workspace) }),
 	}),
 	tool({
 		name: "asana_update_table",
@@ -1434,6 +1467,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 			"Searches the records of the workspace by name and filters, in every table unless the filters name some; Asana wants at least one filter. Results are limited to records the policy makes visible.",
 		readOnly: true,
 		input: z.object({
+			workspace: Workspace,
 			text: z.string().optional().describe("Text in the record's name"),
 			tables_any: GidList.optional(),
 			tables_not: GidList.optional(),
@@ -1500,6 +1534,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 			"Finds objects by name prefix (tasks, projects, users, tags, teams, portfolios, goals, custom fields, project templates, AI Teammates as agent, people and AI Teammates together as actor).",
 		readOnly: true,
 		input: z.object({
+			workspace: Workspace,
 			resource_type: TypeaheadType,
 			query: z.string(),
 			count: upTo100().describe("Results to return (1-100)"),

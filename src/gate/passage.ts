@@ -21,7 +21,6 @@ import {
 	type Facts,
 	isAllowed,
 	isVisible,
-	workspaceFacts,
 } from "../policy/evaluate.ts";
 import { fieldAllowlist } from "../policy/fields.ts";
 import { type Policy, ruleLabel } from "../policy/types.ts";
@@ -37,9 +36,10 @@ import {
 	inAction,
 	type PendingConfirmation,
 } from "./errors.ts";
-import { FactsLoader, hasPlace, placedBy } from "./facts.ts";
+import { FactsLoader, hasPlace } from "./facts.ts";
 import { type AsanaObject, isObject, resourceOfType, stringOf } from "./objects.ts";
 import {
+	ANYWHERE,
 	type Check,
 	createPlanContext,
 	dataOf,
@@ -48,7 +48,7 @@ import {
 	type ResponsePlan,
 } from "./plan.ts";
 import { fillPath, matchRoute, type RouteMatch } from "./router.ts";
-import { askFor, pick, requestedFields, type Selection } from "./selection.ts";
+import { askFor, cut, pick, requestedFields, type Selection } from "./selection.ts";
 import { redactObject } from "./shape.ts";
 
 /** A request to pass through the gate. */
@@ -88,6 +88,12 @@ interface Planned {
 	readonly plan: Plan;
 }
 
+/** How the policy treats one object ({@link Passage.explain}). */
+interface Explained {
+	readonly explanation: Explanation;
+	readonly constraints: EffectiveConstraints;
+}
+
 type ListPlan = Extract<ResponsePlan, { kind: "list" }>;
 type ItemPlan = Extract<ResponsePlan, { kind: "item" }>;
 type CustomPlan = Extract<ResponsePlan, { kind: "custom" }>;
@@ -101,22 +107,28 @@ interface ListOptions {
 /** Marks a nested reference to a hidden object, removed from the response. */
 const HIDDEN = Symbol("hidden");
 
+/** The members whose value lives inside the object that holds it: a project's (a portfolio's, a goal's) latest status update, and a project's brief. */
+const HELD_INSIDE: ReadonlySet<string> = new Set([
+	"current_status",
+	"current_status_update",
+	"project_brief",
+]);
+
 /** Whether showing `before` as `shown` took a reference out: the member itself, or an item of its list. */
 const lostReference = (before: unknown, shown: unknown): boolean =>
 	shown === HIDDEN ||
 	(Array.isArray(before) && Array.isArray(shown) && shown.length < before.length);
 
-/** Ancestors known with their placement, by gid: none. */
-const NO_ANCESTORS: ReadonlyMap<string, AsanaObject> = new Map();
-
 /** What an answer shows of an object, and what the references nested in it are judged by. */
 interface Shown {
-	/** The facts of the object that nests them, which tell those of the project and section it is in ({@link placedBy}). */
+	/** The facts of the object that nests them, which tell those of the project, section and team it is in ({@link FactsLoader.placedBy}). */
 	readonly facts?: Facts | undefined;
 	/** The ancestors known with their placement, by gid ({@link FactsLoader.placedAncestors}). */
-	readonly ancestors?: ReadonlyMap<string, AsanaObject>;
+	readonly ancestors?: ReadonlyMap<string, AsanaObject> | undefined;
 	/** The fields kept (the gate asked for more); everything without one. */
 	readonly selection?: Selection | undefined;
+	/** Whether the value judged lives inside the object that nests it ({@link HELD_INSIDE}), whose facts are then its own. */
+	readonly inside?: boolean;
 }
 
 /** What an object a response shows is judged by, and what the answer keeps of it. */
@@ -190,11 +202,9 @@ async function transformed(
 ): Promise<Record<string, unknown>> {
 	const answer = await response.transform(body);
 	const { selection } = response;
-	if (selection === undefined || !Array.isArray(answer.data)) {
-		return answer;
-	}
-	const cut = (item: unknown): unknown => (isObject(item) ? pick(item, selection) : item);
-	return { ...answer, data: answer.data.map((item: unknown) => cut(item)) };
+	return selection === undefined || !Array.isArray(answer.data)
+		? answer
+		: { ...answer, data: cut(answer.data, selection) };
 }
 
 function offsetOf(nextPage: unknown): string | undefined {
@@ -229,11 +239,12 @@ interface Shared {
 }
 
 /**
- * One request on its way through the gate: it is classified, what it
- * touches is placed, the policy is evaluated, the request is forwarded to
- * Asana, and the response is shaped so that invisible objects never appear
- * in it. What it learns from Asana on the way is its own ({@link
- * FactsLoader}), so every request is judged by what Asana says then.
+ * A request on its way through the gate, or the requests of one tool call
+ * one after another: each is classified, what it touches is placed, the
+ * policy is evaluated, the request is forwarded to Asana, and the response
+ * is shaped so that invisible objects never appear in it. What the passage
+ * learns from Asana on the way is its own ({@link FactsLoader}), so every
+ * request is judged by what Asana says then.
  */
 class Passage {
 	private readonly policy: Policy;
@@ -325,17 +336,13 @@ class Passage {
 	 * object is invisible, otherwise the allowed actions with their reasons
 	 * and the constraints in force where it is.
 	 */
-	public async explain(
-		type: Resource,
-		gid: string,
-	): Promise<{ facts: Facts; explanation: Explanation; constraints: EffectiveConstraints }> {
+	public async explain(type: Resource, gid: string): Promise<Explained> {
 		const loaded = await this.loader.load(type, gid);
 		if (loaded === undefined || !isVisible(this.policy, loaded.facts, type)) {
 			throw notFound(type, gid);
 		}
 		const { facts } = loaded;
 		return {
-			facts,
 			explanation: explainResource(this.policy, facts, type),
 			constraints: constraintsFor(this.policy, facts),
 		};
@@ -430,7 +437,7 @@ class Passage {
 
 	private enforceOne(check: Check): void {
 		const { target } = check;
-		if (!isVisible(this.policy, target.facts, target.type)) {
+		if (target !== ANYWHERE && !isVisible(this.policy, target.facts, target.type)) {
 			throw notFound(target.type, target.gid);
 		}
 		for (const action of check.actions) {
@@ -525,15 +532,15 @@ class Passage {
 		if (!isObject(body.data)) {
 			return body;
 		}
-		const facts = response.facts ?? (await this.loader.fromObject(response.type, body.data));
+		const facts =
+			response.facts ?? (await this.loader.fromObject(response.type, body.data, response.within));
 		if (
 			response.verify === true &&
 			(facts === undefined || !isVisible(this.policy, facts, response.type))
 		) {
 			throw notFound(response.type, stringOf(body.data.gid) ?? "");
 		}
-		const ancestors =
-			response.loaded === undefined ? NO_ANCESTORS : this.loader.placedAncestors(response.loaded);
+		const ancestors = response.loaded && this.loader.placedAncestors(response.loaded);
 		const { selection } = response;
 		return {
 			...body,
@@ -601,6 +608,7 @@ class Passage {
 		return this.decorate(type, item, { facts, selection: response.selection });
 	}
 
+	/** The facts of a list's item: derived from what the list brought, an item that tells no workspace being in the list's, or loaded. */
 	private async factsOfItem(
 		response: ListPlan,
 		type: Resource,
@@ -613,7 +621,7 @@ class Passage {
 			response.type !== "mixed" ||
 			(response.expect?.includes(type) === true && this.loader.carries(type, item))
 		) {
-			return this.loader.fromObject(type, item);
+			return this.loader.fromObject(type, item, response.within);
 		}
 		const gid = stringOf(item.gid);
 		if (gid === undefined) {
@@ -627,24 +635,21 @@ class Passage {
 	 * An object as its answer shows it: redacted, its nested references
 	 * scrubbed, cut back to the fields kept, with its `allowed_actions`. The
 	 * cut follows the check, which tells a reference by the `resource_type`
-	 * the gate asked for.
+	 * the gate asked for. Without facts of its own, nothing of the object is
+	 * redacted and no action is allowed on it, but what it nests is judged
+	 * all the same.
 	 */
 	private async decorate(
 		type: Resource,
 		object: AsanaObject,
-		{ facts, ancestors = NO_ANCESTORS, selection }: Judging,
+		judging: Judging,
 	): Promise<AsanaObject> {
-		if (facts === undefined) {
-			return { ...pick(object, selection), allowed_actions: [] };
-		}
-		const checked = await this.scrubNested(this.redacted(type, object, facts), {
-			facts,
-			ancestors,
-			selection,
-		});
+		const { facts, selection } = judging;
+		const shown = facts === undefined ? object : this.redacted(type, object, facts);
+		const checked = await this.scrubNested(shown, judging);
 		return {
 			...pick(checked, selection),
-			allowed_actions: allowedActions(this.policy, facts, type),
+			allowed_actions: facts === undefined ? [] : allowedActions(this.policy, facts, type),
 		};
 	}
 
@@ -671,8 +676,12 @@ class Passage {
 			(key === "reference_value" && selection.has("display_value"));
 		const entries = await Promise.all(
 			Object.entries(object).map(async ([key, value]) => {
-				const inside = selection?.get(key);
-				const within = { ...shown, selection: inside?.size === 0 ? undefined : inside };
+				const kept = selection?.get(key);
+				const within = {
+					...shown,
+					selection: kept?.size === 0 ? undefined : kept,
+					inside: HELD_INSIDE.has(key),
+				};
 				return [key, checked(key) ? await this.scrub(value, within) : value] as const;
 			}),
 		);
@@ -700,8 +709,9 @@ class Passage {
 			return this.scrubNested(value, shown);
 		}
 		if (!hasPlace(type)) {
-			// At workspace level an object is part of what names it (a task's assignee, its tags): it stays.
-			const facts = workspaceFacts(this.policy.workspace);
+			// At workspace level an object is part of what names it (a task's assignee, its tags): it stays,
+			// shown as the workspaces of what names it say (any of the token's, for an event's change).
+			const facts = this.loader.atWorkspaceLevel(undefined, shown.facts);
 			return this.scrubNested(this.redacted(type, value, facts), shown);
 		}
 		const facts = await this.nestedFacts(type, value, shown);
@@ -719,33 +729,36 @@ class Passage {
 	 */
 	private placedTask(
 		value: AsanaObject,
-		ancestors: ReadonlyMap<string, AsanaObject>,
+		ancestors: ReadonlyMap<string, AsanaObject> | undefined,
 	): AsanaObject | undefined {
 		if (!this.placementDecides) {
 			return undefined;
 		}
-		return this.loader.carriesPlacement(value) ? value : ancestors.get(stringOf(value.gid) ?? "");
+		return this.loader.carriesPlacement(value) ? value : ancestors?.get(stringOf(value.gid) ?? "");
 	}
 
 	/**
 	 * The facts of a nested object that has a place: those the object that
-	 * nests it was judged by, when they tell (the project and the section a
-	 * task is in); from the object itself when the answer carries what they
-	 * derive from (a task's placement, the task a story is on); otherwise
-	 * loaded.
+	 * nests it was judged by, when it lives inside that object or they tell
+	 * where it is (the project, the section and the team it is in); from the
+	 * object itself when the answer carries what they derive from (a task's
+	 * placement, the task a story is on); otherwise loaded.
 	 */
 	private async nestedFacts(
 		type: Resource,
 		value: AsanaObject,
 		shown: Shown,
 	): Promise<Facts | undefined> {
-		const known = shown.facts === undefined ? undefined : placedBy(shown.facts, type, value);
+		if (shown.inside === true && shown.facts !== undefined) {
+			return shown.facts;
+		}
+		const known = shown.facts && this.loader.placedBy(shown.facts, type, value);
 		if (known !== undefined) {
 			return known;
 		}
-		const ancestors = shown.ancestors ?? NO_ANCESTORS;
-		const own = this.loader.carries(type, value) ? value : undefined;
-		const carried = type === "task" ? this.placedTask(value, ancestors) : own;
+		const carried =
+			(type === "task" ? this.placedTask(value, shown.ancestors) : undefined) ??
+			(this.loader.carries(type, value) ? value : undefined);
 		if (carried !== undefined) {
 			return this.loader.fromObject(type, carried);
 		}
@@ -755,4 +768,12 @@ class Passage {
 }
 
 export { Passage, placementDecidesFor };
-export type { ConfirmHandler, ExecuteOptions, GateRequest, GateResponse, Planned, Shared };
+export type {
+	ConfirmHandler,
+	ExecuteOptions,
+	Explained,
+	GateRequest,
+	GateResponse,
+	Planned,
+	Shared,
+};

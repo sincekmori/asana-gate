@@ -19,46 +19,63 @@ import { fieldAllowlist } from "../src/policy/fields.ts";
 import { parsePolicy } from "../src/policy/load.ts";
 import { stateMatches } from "../src/policy/state.ts";
 import { examplePolicy, tagged, taskIn } from "./helpers/example-policy.ts";
-import { CONTEXT } from "./helpers/world.ts";
-
-const policyPromise = examplePolicy;
+import { ME } from "./helpers/world.ts";
 
 describe("evaluation", () => {
-	it("applies the workspace-wide read rule to objects nowhere else mentioned", () => {
-		const policy = policyPromise;
+	it("applies a rule that names no scope to every object, in whatever workspace", () => {
+		const policy = examplePolicy;
 		expect(isVisible(policy, workspaceFacts("1"), "tag")).toBe(true);
 		expect(isAllowed(policy, workspaceFacts("1"), "tag:create")).toBe(false);
-		expect(isVisible(policy, workspaceFacts("other"), "tag")).toBe(false);
+		expect(isVisible(policy, workspaceFacts("other"), "tag")).toBe(true);
+		// Above every workspace, too.
+		expect(isVisible(policy, workspaceFacts(), "tag")).toBe(true);
+	});
+
+	it("applies a rule that names a workspace to what is known to be in it, above every rule that names none", () => {
+		const policy = compilePolicy(
+			parsePolicy(
+				'version: 1\nrules:\n  - allow: [read]\n  - where: { workspace: "2" }\n    deny: ["*"]\n  - where: { workspace: ["1", "3"] }\n    allow: [tag:create]\n',
+			),
+			ME,
+		);
+		expect(isVisible(policy, workspaceFacts("2"), "tag")).toBe(false);
+		expect(isAllowed(policy, workspaceFacts("1"), "tag:create")).toBe(true);
+		// Above every workspace (a request that names none), only the rules that name none hold.
+		expect(isVisible(policy, workspaceFacts(), "tag")).toBe(true);
+		expect(isAllowed(policy, workspaceFacts(), "tag:create")).toBe(false);
+		// A user in two workspaces must be allowed in each, as a task in two projects is.
+		const inBoth = { branches: [...workspaceFacts("1").branches, ...workspaceFacts("2").branches] };
+		expect(isVisible(policy, inBoth, "user")).toBe(false);
 	});
 
 	it("lets a project-level rule grant the project's verbs", () => {
-		const policy = policyPromise;
+		const policy = examplePolicy;
 		expect(isAllowed(policy, taskIn("21", "31"), "task:update")).toBe(true);
 		expect(isAllowed(policy, taskIn("21", "31"), "task:delete")).toBe(true);
 		expect(isAllowed(policy, taskIn("21", "31"), "story:create")).toBe(true);
 	});
 
 	it("lets the more specific section-level deny win over the project-level allow", () => {
-		const policy = policyPromise;
+		const policy = examplePolicy;
 		expect(isAllowed(policy, taskIn("21", "32"), "task:update")).toBe(false);
 		expect(isAllowed(policy, taskIn("21", "32"), "task:delete")).toBe(false);
 		expect(isAllowed(policy, taskIn("21", "32"), "task:complete")).toBe(true);
 	});
 
 	it("gives team-level write to projects of the team, nothing more", () => {
-		const policy = policyPromise;
+		const policy = examplePolicy;
 		expect(isAllowed(policy, taskIn("22"), "task:create")).toBe(true);
 		expect(isAllowed(policy, taskIn("22"), "task:delete")).toBe(false);
 	});
 
 	it("hides what a scoped deny-all covers, even from the workspace read", () => {
-		const policy = policyPromise;
+		const policy = examplePolicy;
 		expect(isVisible(policy, taskIn("23"), "task")).toBe(false);
 		expect(allowedActions(policy, taskIn("23"), "task")).toStrictEqual([]);
 	});
 
 	it("requires every project of a multi-homed task to allow an action", () => {
-		const policy = policyPromise;
+		const policy = examplePolicy;
 		const both: Facts = {
 			...taskIn("21"),
 			branches: [...taskIn("21").branches, ...taskIn("22").branches],
@@ -73,7 +90,7 @@ describe("evaluation", () => {
 	});
 
 	it("treats cross-cutting rules as filters ranked by their hierarchy level", () => {
-		const policy = policyPromise;
+		const policy = examplePolicy;
 		const taggedTask = taskIn("22", undefined, { tags: new Set(["41"]) });
 		expect(isAllowed(policy, taskIn("22"), "task:update")).toBe(true);
 		expect(fieldAllowlist(policy, taskIn("22"), "task")).toStrictEqual(
@@ -88,13 +105,12 @@ describe("evaluation", () => {
 	});
 
 	it("matches assignee and custom field predicates together, below hierarchical rules", () => {
-		const policy = policyPromise;
+		const policy = examplePolicy;
 		const fields: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 			["61", new Set(["71", "AI"])],
 		]);
 		const unhomed = (assignee: string, customFields = fields): Facts => ({
-			workspace: "1",
-			branches: [{ portfolios: EMPTY, taskChain: ["5"], unhomed: true }],
+			branches: [{ workspace: "1", portfolios: EMPTY, taskChain: ["5"], unhomed: true }],
 			tags: EMPTY,
 			assignee,
 			customFields,
@@ -114,10 +130,9 @@ describe("evaluation", () => {
 	});
 
 	it("handles unhomed tasks and subtrees", () => {
-		const policy = policyPromise;
+		const policy = examplePolicy;
 		const unhomed: Facts = {
-			workspace: "1",
-			branches: [{ portfolios: EMPTY, taskChain: ["5"], unhomed: true }],
+			branches: [{ workspace: "1", portfolios: EMPTY, taskChain: ["5"], unhomed: true }],
 		};
 		expect(isAllowed(policy, unhomed, "task:create")).toBe(true);
 		expect(isAllowed(policy, unhomed, "task:update")).toBe(false);
@@ -132,9 +147,9 @@ describe("evaluation", () => {
 	it("never lets a tag, assignee or custom field rule make an object visible, but lets it hide one", () => {
 		const policy = compilePolicy(
 			parsePolicy(
-				'version: 1\nworkspace: "1"\nrules:\n  - where: { tag: "41" }\n    allow: [task:read, task:update]\n  - where: { project: "22" }\n    allow: [read]\n  - where: { project: "22", tag: "42" }\n    deny: [task:read]\n',
+				'version: 1\nrules:\n  - where: { tag: "41" }\n    allow: [task:read, task:update]\n  - where: { project: "22" }\n    allow: [read]\n  - where: { project: "22", tag: "42" }\n    deny: [task:read]\n',
 			),
-			CONTEXT,
+			ME,
 		);
 		expect(isVisible(policy, tagged("21", "41"), "task")).toBe(false);
 		expect(isVisible(policy, taskIn("22"), "task")).toBe(true);
@@ -145,9 +160,9 @@ describe("evaluation", () => {
 	it("intersects field allowlists across branches", () => {
 		const policy = compilePolicy(
 			parsePolicy(
-				`version: 1\nworkspace: "1"\nrules:\n  - where: { project: "21" }\n    allow: [read]\n    fields: { task: [name, due_on] }\n  - where: { project: "22" }\n    allow: [read]\n    fields: { task: [due_on] }\n`,
+				`version: 1\nrules:\n  - where: { project: "21" }\n    allow: [read]\n    fields: { task: [name, due_on] }\n  - where: { project: "22" }\n    allow: [read]\n    fields: { task: [due_on] }\n`,
 			),
-			CONTEXT,
+			ME,
 		);
 		const both: Facts = {
 			...taskIn("21"),
@@ -160,9 +175,9 @@ describe("evaluation", () => {
 	it("does not let a `fields` allow narrow an equally specific unrestricted allow", () => {
 		const policy = compilePolicy(
 			parsePolicy(
-				`version: 1\nworkspace: "1"\nrules:\n  - where: { project: "21" }\n    allow: [read, task:update]\n  - where: { project: "21" }\n    allow: [read]\n    fields: { task: [completed] }\n`,
+				`version: 1\nrules:\n  - where: { project: "21" }\n    allow: [read, task:update]\n  - where: { project: "21" }\n    allow: [read]\n    fields: { task: [completed] }\n`,
 			),
-			CONTEXT,
+			ME,
 		);
 		expect(fieldAllowlist(policy, taskIn("21"), "task")).toBeUndefined();
 	});
@@ -170,9 +185,9 @@ describe("evaluation", () => {
 	it("lets deny, confirm and limit wildcards cover the explicit-only actions", () => {
 		const policy = compilePolicy(
 			parsePolicy(
-				`version: 1\nworkspace: "1"\nrules:\n  - allow: [read, webhook:create, export:create]\n    confirm: ["*"]\n    limit: { "*:create": { max: 1, per: 1h } }\n  - where: { project: "21" }\n    deny: [modify]\n`,
+				`version: 1\nrules:\n  - allow: [read, webhook:create, export:create]\n    confirm: ["*"]\n    limit: { "*:create": { max: 1, per: 1h } }\n  - where: { project: "21" }\n    deny: [modify]\n`,
 			),
-			CONTEXT,
+			ME,
 		);
 		expect(isAllowed(policy, taskIn("21"), "webhook:create")).toBe(false);
 		expect(isAllowed(policy, taskIn("22"), "webhook:create")).toBe(true);

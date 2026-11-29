@@ -35,7 +35,7 @@ export { serveHttp, serveOverStdio } from "./mcp/serve.ts";
 export type { HttpOptions, Serving } from "./mcp/serve.ts";
 export { expandActionPattern, expandActionPatterns } from "./policy/actions.ts";
 export { compilePolicies, compilePolicy } from "./policy/compile.ts";
-export type { PolicyContext, PolicySource } from "./policy/compile.ts";
+export type { PolicySource } from "./policy/compile.ts";
 export {
 	allowedActions,
 	decide,

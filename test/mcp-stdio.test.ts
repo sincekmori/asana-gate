@@ -14,7 +14,6 @@ const ENTRY = join(import.meta.dirname, "helpers", "cli-entry.ts");
 
 const POLICY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
 `;

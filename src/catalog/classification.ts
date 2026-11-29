@@ -4,7 +4,14 @@
 import { BATCH_LIMIT } from "../asana/client.ts";
 import { splitList } from "../asana/query.ts";
 import { badRequest, inAction, noRoute, notFound } from "../gate/errors.ts";
-import { type Membership, membershipsOf, PARENT_TYPES, taskState } from "../gate/facts.ts";
+import {
+	type Membership,
+	membershipsOf,
+	PARENT_TYPES,
+	soleWorkspace,
+	taskState,
+	workspaceLevel,
+} from "../gate/facts.ts";
 import { gidsOf, isObject, type Ref, refOf, resourceOfType, stringOf } from "../gate/objects.ts";
 import {
 	type Check,
@@ -16,8 +23,9 @@ import {
 } from "../gate/plan.ts";
 import { isHttpMethod, matchRoute } from "../gate/router.ts";
 import { askFor, requestedFields } from "../gate/selection.ts";
+import type { Named } from "../gate/shape.ts";
 import { textsOf } from "../policy/constraints.ts";
-import { type Facts, isVisible, type ObjectState, WORKSPACE_BRANCH } from "../policy/evaluate.ts";
+import { type Branch, type Facts, isVisible, type ObjectState } from "../policy/evaluate.ts";
 import { isGid } from "../policy/schema.ts";
 import { type ObjectOperationId, objectOperationOf } from "./object-operations.ts";
 import type { OperationSpec } from "./operation-spec.ts";
@@ -50,20 +58,37 @@ interface RuleSpec {
 
 const RAW: ResponsePlan = { kind: "raw" };
 
-type ResponseKind = "item" | "raw" | "list";
+type ResponseKind = "item" | "raw";
 
-function responseOf(kind: ResponseKind | undefined, type: Resource, facts?: Facts): ResponsePlan {
-	switch (kind) {
-		case "raw": {
-			return RAW;
-		}
-		case "list": {
-			return { kind: "list", type, ...(facts && { facts }) };
-		}
-		default: {
-			return { kind: "item", type, ...(facts && { facts }) };
-		}
-	}
+/**
+ * How what a request made on `anchor` answers is judged: by the anchor's
+ * facts when it lives inside the anchor (`shared`, the stories of a task),
+ * otherwise by its own, an object that tells no workspace of its own (a
+ * custom field) being in the anchor's.
+ */
+function judgedOn(
+	anchor: Target,
+	shared: boolean | undefined,
+): { facts: Facts } | { within: Facts } {
+	return shared === true ? { facts: anchor.facts } : { within: anchor.facts };
+}
+
+/** The answer of a request, one object of `type` judged as {@link judgedOn} says (`raw`: passed through). */
+function responseOf(
+	kind: ResponseKind | undefined,
+	type: Resource,
+	judged: ReturnType<typeof judgedOn>,
+): ResponsePlan {
+	return kind === "raw" ? RAW : { kind: "item", type, ...judged };
+}
+
+/** The list a request made on `anchor` answers, its items judged as {@link judgedOn} says. */
+function listIn(
+	anchor: Target,
+	type: Resource | "mixed",
+	shared = false,
+): ResponsePlan & { kind: "list" } {
+	return { kind: "list", type, ...judgedOn(anchor, shared) };
 }
 
 function make(spec: RuleSpec, plan: Planner): OperationRule {
@@ -72,13 +97,6 @@ function make(spec: RuleSpec, plan: Planner): OperationRule {
 			? undefined
 			: actionOf(spec.resource, spec.verb);
 	return { ...spec, ...(action !== undefined && { action }), plan };
-}
-
-function sharedFacts(shared: boolean | undefined, target: Target): Facts | undefined {
-	if (shared === true) {
-		return target.facts;
-	}
-	return undefined;
 }
 
 /** Awaits two independent lookups together; when either fails, the first's refusal comes first. */
@@ -283,7 +301,7 @@ function actOn(options: ActOnOptions): OperationRule {
 		return {
 			checks: [check, ...refs],
 			...(data && { data }),
-			response: responseOf(options.response ?? "raw", resource, target.facts),
+			response: responseOf(options.response ?? "raw", resource, judgedOn(target, true)),
 		};
 	});
 }
@@ -319,9 +337,7 @@ function listUnder(options: ListUnderOptions): OperationRule {
 				options.items === "mixed" ? { target, actions: [] } : listCheck(target, read, shared),
 			],
 			response: {
-				kind: "list",
-				type: options.items,
-				...(shared && { facts: target.facts }),
+				...listIn(target, options.items, shared),
 				...(options.expect && { expect: options.expect }),
 			},
 		};
@@ -347,7 +363,7 @@ function createUnder(options: CreateUnderOptions): OperationRule {
 		return {
 			checks: [check],
 			data,
-			response: responseOf(options.response, options.item, sharedFacts(options.shared, target)),
+			response: responseOf(options.response, options.item, judgedOn(target, options.shared)),
 		};
 	});
 }
@@ -358,7 +374,7 @@ interface WorkspaceOptions {
 	readonly path?: true;
 	readonly query?: string;
 	readonly body?: string;
-	readonly response?: ResponseKind;
+	readonly response?: ResponseKind | "list";
 	readonly scope?: ScopeKind;
 	/** How the request body relates to the resource (default `shaped`). */
 	readonly shaping?: Shaping;
@@ -377,7 +393,7 @@ function workspaceGidOf(ctx: PlanContext, options: WorkspaceOptions): string | u
 	return undefined;
 }
 
-/** A workspace-level operation; the workspace named by the request must be the governed one. */
+/** A workspace-level operation, in the workspace the request names. */
 function onWorkspace(
 	resource: Resource,
 	verb: Verb,
@@ -385,11 +401,11 @@ function onWorkspace(
 ): OperationRule {
 	return make({ resource, verb, scope: options.scope ?? "workspace" }, async (ctx) => {
 		const target = ctx.workspace(workspaceGidOf(ctx, options));
-		if (verb === "read" && options.response === "list") {
+		if (options.response === "list") {
 			// Filtered item by item, like every other list anchored on the workspace.
 			return {
 				checks: [listCheck(target, actionOf(resource, "read"), false)],
-				response: responseOf("list", resource),
+				response: listIn(target, resource),
 			};
 		}
 		const { check, data } = await writeCheck(ctx, target, {
@@ -400,7 +416,7 @@ function onWorkspace(
 		return {
 			checks: [check],
 			...(data && { data }),
-			response: responseOf(options.response ?? "raw", resource),
+			response: responseOf(options.response ?? "raw", resource, judgedOn(target, false)),
 		};
 	});
 }
@@ -427,7 +443,7 @@ function onBody(options: OnBodyOptions): OperationRule {
 		return {
 			checks: [check],
 			...(data && { data }),
-			response: responseOf(options.response, options.resource, sharedFacts(options.shared, target)),
+			response: responseOf(options.response, options.resource, judgedOn(target, options.shared)),
 		};
 	});
 }
@@ -461,14 +477,14 @@ function listBy(
 		const found =
 			anchors.find((anchor) => ctx.query[anchor.query] !== undefined) ??
 			(options.required === true ? first : undefined);
-		// A `workspace` query must name the governed workspace, anchor or not.
+		// A `workspace` query must name a workspace the policy shows, anchor or not.
 		const workspace = ctx.workspace(ctx.query.workspace);
 		const target =
 			found === undefined ? workspace : await ctx.probe(ctx.query[found.query], found.types);
 		const shared = options.shared === true && target.type !== "workspace";
 		return {
 			checks: [listCheck(target, actionOf(resource, "read"), shared)],
-			response: { kind: "list", type: resource, ...(shared && { facts: target.facts }) },
+			response: listIn(target, resource, shared),
 		};
 	});
 }
@@ -569,19 +585,16 @@ async function createdTaskFacts(
 	if (placement.homes.length === 0 && placement.parent !== undefined) {
 		return { ...placement.parent.facts, ...cross };
 	}
+	// A workspace the body names must be one the policy shows, wherever the task goes.
 	const workspace = ctx.workspace(ctx.bodyGid("workspace"));
 	if (placement.homes.length === 0) {
-		return {
-			workspace: workspace.gid,
-			branches: [{ ...WORKSPACE_BRANCH, unhomed: true }],
-			...cross,
-		};
+		return { ...workspaceLevel(workspace.facts, { unhomed: true }), ...cross };
 	}
 	// A subtask with projects of its own still descends from its parent, as one without takes in.
 	const [parentBranch] = placement.parent?.facts.branches ?? [];
 	const branches = placement.homes.map(({ membership, project }) => {
 		const [branch] = project.facts.branches;
-		if (branch === undefined || project.facts.workspace !== ctx.policy.workspace) {
+		if (branch === undefined) {
 			throw notFound("project", project.gid);
 		}
 		return {
@@ -590,7 +603,8 @@ async function createdTaskFacts(
 			...(parentBranch !== undefined && { taskChain: parentBranch.taskChain }),
 		};
 	});
-	return { workspace: workspace.gid, branches, ...cross };
+	// The task is in the workspace of its projects, which their branches carry.
+	return { branches, ...cross };
 }
 
 /** `POST /tasks` (the parent, if any, in the body) and `POST /tasks/{gid}/subtasks` (in the path). */
@@ -637,7 +651,6 @@ function homedIn(task: Target, container: Facts, section?: string): Target {
 		gid: task.gid,
 		facts: {
 			...task.facts,
-			workspace: container.workspace,
 			branches: container.branches.map((branch) => ({
 				...branch,
 				...(section !== undefined && { section }),
@@ -658,9 +671,13 @@ function placedUnder(task: Target, parent: Target | undefined): Target {
 		task.gid,
 		...branch.taskChain.filter((gid) => gid !== task.gid),
 	];
-	let branches = task.facts.branches.map((branch) => ({ ...branch, taskChain: [task.gid] }));
+	let branches: readonly Branch[] = task.facts.branches.map((branch) => ({
+		...branch,
+		taskChain: [task.gid],
+	}));
 	if (parent === undefined && !own) {
-		branches = [{ ...WORKSPACE_BRANCH, unhomed: true, taskChain: [task.gid] }];
+		// Without a parent and a project, the task is in no project of its workspace.
+		({ branches } = workspaceLevel(task.facts, { unhomed: true, taskChain: [task.gid] }));
 	} else if (parent !== undefined) {
 		const source = own ? task.facts.branches : parent.facts.branches;
 		const [parentBranch] = parent.facts.branches;
@@ -674,7 +691,6 @@ function placedUnder(task: Target, parent: Target | undefined): Target {
 		gid: task.gid,
 		facts: {
 			...task.facts,
-			workspace: parent?.facts.workspace ?? task.facts.workspace,
 			branches,
 			state: { ...task.facts.state, hasParent: parent !== undefined },
 		},
@@ -803,25 +819,6 @@ async function mapData(
 	return { ...body, data: shown.filter((item) => item !== undefined) };
 }
 
-/** The members of an event's `change` that may name another object. */
-const CHANGE_VALUES = ["new_value", "added_value", "removed_value"] as const;
-
-/** An event's `change` with the values that name hidden objects cleared. */
-async function visibleChange(
-	ctx: PlanContext,
-	change: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-	const values = await Promise.all(
-		CHANGE_VALUES.map(async (key) => {
-			const value = change[key];
-			const named = isObject(value) && typeof value.resource_type === "string";
-			const visible = !named || (await refVisible(ctx, refOf(value), PARENT_TYPES));
-			return [key, visible ? value : null] as const;
-		}),
-	);
-	return { ...change, ...Object.fromEntries(values.filter(([key]) => key in change)) };
-}
-
 /** The fields {@link visibleEvent} judges an event by. */
 const EVENT_FIELDS = ["action", "resource", "parent"];
 
@@ -829,8 +826,8 @@ const EVENT_FIELDS = ["action", "resource", "parent"];
  * An event as an agent may see it, or `undefined` when it points at hidden
  * objects. A deleted object cannot be loaded any more, so a `deleted` event
  * is kept when its parent is visible, with its reference as Asana names it;
- * values in `change` that name hidden objects are cleared, and everything
- * else the event embeds is shown as the policy says.
+ * everything else the event embeds, the values of its `change` included, is
+ * shown as the policy says (a hidden object as `null`).
  */
 async function visibleEvent(
 	ctx: PlanContext,
@@ -847,13 +844,11 @@ async function visibleEvent(
 	if (!resourceOk || !parentOk) {
 		return undefined;
 	}
-	const { change } = event;
-	const cleared = isObject(change) ? { ...event, change: await visibleChange(ctx, change) } : event;
 	if (!deleted) {
-		return ctx.scrub(cleared);
+		return ctx.scrub(event);
 	}
-	const { resource, ...rest } = cleared;
-	return { ...(await ctx.scrub(rest)), ...("resource" in cleared && { resource }) };
+	const { resource, ...rest } = event;
+	return { ...(await ctx.scrub(rest)), ...("resource" in event && { resource }) };
 }
 
 /** `GET /events` and `GET /workspaces/{gid}/events`: every event must point at visible objects. */
@@ -1186,7 +1181,7 @@ function userRule(verb: "read" | "update"): OperationRule {
 		return {
 			checks: [{ target: workspace, actions: [] }, check],
 			...(data && { data }),
-			response: responseOf("item", "user", verb === "read" ? user.facts : undefined),
+			response: responseOf("item", "user", judgedOn(user, verb === "read")),
 		};
 	});
 }
@@ -1196,9 +1191,9 @@ function userRule(verb: "read" | "update"): OperationRule {
  * (typeahead, favorites): judged as objects of that type, or one by one when
  * it names none the gate knows.
  */
-function listOfQueried(resourceType: string | undefined): ResponsePlan {
+function listOfQueried(workspace: Target, resourceType: string | undefined): ResponsePlan {
 	const type = resourceOfType(resourceType);
-	return { kind: "list", type: "mixed", ...(type !== undefined && { expect: [type] }) };
+	return { ...listIn(workspace, "mixed"), ...(type !== undefined && { expect: [type] }) };
 }
 
 /** Options of {@link forUserRule}. */
@@ -1219,8 +1214,8 @@ function forUserRule(resource: Resource, options: ForUserOptions = {}): Operatio
 		const workspace = ctx.workspace(ctx.query[options.workspaceQuery ?? "workspace"]);
 		const list: ResponsePlan =
 			options.mixed === true
-				? listOfQueried(ctx.query.resource_type)
-				: { kind: "list", type: resource };
+				? listOfQueried(workspace, ctx.query.resource_type)
+				: listIn(workspace, resource);
 		// The user's task list is one object at workspace level; the lists are filtered item by item.
 		const one = options.one === true;
 		return {
@@ -1233,21 +1228,22 @@ function forUserRule(resource: Resource, options: ForUserOptions = {}): Operatio
 	});
 }
 
-/** `GET /workspaces`: only the governed workspace is listed. */
+/** `GET /workspaces`: the workspaces of the token that the policy shows, each judged by itself. */
 const getWorkspacesRule = make({ resource: "workspace", verb: "read", scope: "filter" }, (ctx) =>
 	Promise.resolve({
-		checks: [{ target: ctx.workspace(), actions: [] }],
+		checks: [listCheck(ctx.workspace(), actionOf("workspace", "read"), false)],
 		response: { kind: "list", type: "workspace" },
 	}),
 );
 
 /** `GET /workspaces/{gid}/typeahead`: results of the type asked for (`type` is its deprecated name). */
-const typeaheadRule = make({ resource: "workspace", verb: "read", scope: "filter" }, (ctx) =>
-	Promise.resolve({
-		checks: [{ target: ctx.workspace(pathGid(ctx)), actions: [] }],
-		response: listOfQueried(ctx.query.resource_type ?? ctx.query.type),
-	}),
-);
+const typeaheadRule = make({ resource: "workspace", verb: "read", scope: "filter" }, (ctx) => {
+	const workspace = ctx.workspace(pathGid(ctx));
+	return Promise.resolve({
+		checks: [{ target: workspace, actions: [] }],
+		response: listOfQueried(workspace, ctx.query.resource_type ?? ctx.query.type),
+	});
+});
 
 /**
  * `GET /workspaces/{gid}/tasks/custom_id/{id}`: the task can only be checked
@@ -1266,12 +1262,6 @@ const taskForCustomIdRule = make({ resource: "task", verb: "read", scope: "works
 		response: { kind: "item", type: "task", verify: true },
 	}),
 );
-
-/** An object a request names in a query or body member, which must be visible. */
-interface Named {
-	readonly gid: string;
-	readonly types: readonly Resource[];
-}
 
 /** The rule, after the objects the request names (`named(ctx)`) are found visible. */
 function naming(rule: OperationRule, named: (ctx: PlanContext) => readonly Named[]): OperationRule {
@@ -1305,12 +1295,15 @@ function defining(rule: OperationRule, ref: BodyRef, operation: OperationId): Op
 				return { ...plan, checks: [...plan.checks, ...(await bodyRefs(ctx, [ref]))] };
 			}
 			const spec = OPERATIONS[operation];
+			// The new object is made where the one it is put on is, unless its definition says otherwise.
+			const within = soleWorkspace(plan.checks[0]?.target.facts);
 			const sub = await ctx.planSub({
 				operationId: operation,
 				spec,
 				params: {},
 				query: {},
 				body: value,
+				...(within !== undefined && { within }),
 			});
 			const data = isObject(plan.data) ? plan.data : ctx.body;
 			return {

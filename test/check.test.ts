@@ -11,11 +11,10 @@ import { auditEnvironment, auditReferences } from "../src/cli/audit.ts";
 import { main } from "../src/cli/main.ts";
 import { compilePolicy } from "../src/policy/compile.ts";
 import { parsePolicy } from "../src/policy/load.ts";
-import { CONTEXT } from "./helpers/world.ts";
+import { ME } from "./helpers/world.ts";
 
 const POLICY = `
 version: 1
-workspace: "1"
 rules:
   - where: { project: "21" }
     allow: [read]
@@ -58,7 +57,7 @@ describe("check and exit codes", () => {
 	);
 
 	it("reports an object it could not load as a problem rather than failing", async () => {
-		const policy = compilePolicy(parsePolicy(POLICY), CONTEXT);
+		const policy = compilePolicy(parsePolicy(POLICY), ME);
 		const audit = {
 			policy,
 			loader: { load: () => Promise.reject(new Error("Asana answered 503")) },

@@ -62,6 +62,11 @@ function badRequest(message: string): GateError {
 	return new GateError(400, message, GATE_HELP);
 }
 
+/** A request that names no `member` where it needs one, worded as Asana words it; `hint` tells how to name one. */
+function missingInput(member: string, hint?: string): GateError {
+	return badRequest(`${member}: Missing input${hint === undefined ? "" : `; ${hint}`}`);
+}
+
 /** A request whose content breaks the policy's constraints; `problems` name each one. */
 function constraintViolation(resource: string, problems: readonly string[]): GateError {
 	return new GateError(
@@ -113,6 +118,7 @@ export {
 	forbiddenField,
 	GateError,
 	limitExceeded,
+	missingInput,
 	noRoute,
 	notFound,
 	inAction,

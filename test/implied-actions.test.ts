@@ -6,11 +6,11 @@ import { describe, expect, it } from "vitest";
 import type { Gate } from "../src/gate/gate.ts";
 import { gidOf } from "../src/gate/objects.ts";
 import { data, message, setupGate } from "./helpers/gate.ts";
+import { IN_TWO } from "./helpers/world.ts";
 
 /** Updating tasks and putting custom fields on project 21, but neither completing tasks nor creating custom fields. */
 const UPDATE_ONLY = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -20,7 +20,6 @@ rules:
 /** Defining custom fields, and putting them on project 21 and taking them off, but not deleting them. */
 const FIELD_SETTINGS = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read, custom_field:create]
   - where: { project: "21" }
@@ -54,8 +53,8 @@ const remove = (gate: Gate, field: string): ReturnType<Gate["execute"]> =>
  * records.
  */
 async function recordStatuses(reads: string): Promise<number[]> {
-	const { fake, gate } = await setupGate(
-		`version: 1\nworkspace: "1"\nrules:\n  - allow: [${reads}, record:create, record:read]\n`,
+	const { fake, gate } = setupGate(
+		`version: 1\nrules:\n  - allow: [${reads}, record:create, record:read]\n`,
 	);
 	fake.store.put({ gid: "91", resource_type: "table", name: "Vendors", workspace: { gid: "1" } });
 	const created = await gate.execute({
@@ -73,7 +72,7 @@ async function recordStatuses(reads: string): Promise<number[]> {
 
 describe("what a body does beyond its operation", () => {
 	it("needs task:complete for the approval_status that completes an approval task", async () => {
-		const { fake, gate } = await setupGate(UPDATE_ONLY);
+		const { fake, gate } = setupGate(UPDATE_ONLY);
 		await expect(
 			gate.execute({ method: "PUT", path: "/tasks/101", body: { name: "renamed" } }),
 		).resolves.toMatchObject({ status: 200 });
@@ -88,7 +87,7 @@ describe("what a body does beyond its operation", () => {
 	});
 
 	it("needs custom_field:create for a custom field defined where one is put on a project", async () => {
-		const { fake, gate } = await setupGate(UPDATE_ONLY);
+		const { fake, gate } = setupGate(UPDATE_ONLY);
 		const path = "/projects/21/addCustomFieldSetting";
 		await expect(
 			gate.execute({ method: "POST", path, body: { custom_field: "61" } }),
@@ -103,11 +102,13 @@ describe("what a body does beyond its operation", () => {
 		expect(fake.calls.filter((call) => call.method === "POST")).toHaveLength(1);
 	});
 
-	it("shapes such a definition like a custom field of its own, in the governed workspace only", async () => {
-		const { fake, gate } = await setupGate(`${UPDATE_ONLY}  - allow: [custom_field:create]
+	it("shapes such a definition like a custom field of its own, made where the project is unless it says otherwise", async () => {
+		const policy = `${UPDATE_ONLY}  - where: { workspace: "1" }
+    allow: [custom_field:create]
     forbid: { custom_field: [description] }
     apply: { custom_field: { name: { prefix: "[AI] " } } }
-`);
+`;
+		const { fake, gate } = setupGate(policy, { me: IN_TWO });
 		const path = "/projects/21/addCustomFieldSetting";
 		const field = { name: "Effort", resource_subtype: "number" };
 		const described = await gate.execute({
@@ -119,7 +120,7 @@ describe("what a body does beyond its operation", () => {
 		expect(message(described.body)).toContain("description may not be set");
 		await expect(
 			gate.execute({ method: "POST", path, body: { custom_field: { ...field, workspace: "2" } } }),
-		).resolves.toMatchObject({ status: 404 });
+		).resolves.toMatchObject({ status: 403 });
 		expect(fake.calls.filter((call) => call.method === "POST")).toHaveLength(0);
 		await gate.execute({ method: "POST", path, body: { custom_field: field, is_important: true } });
 		expect(fake.calls.findLast((call) => call.method === "POST")?.body).toStrictEqual({
@@ -129,9 +130,8 @@ describe("what a body does beyond its operation", () => {
 	});
 
 	it("reads a new approval task in a status other than pending as the completed task it is", async () => {
-		const { gate } = await setupGate(`
+		const { gate } = setupGate(`
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -150,9 +150,8 @@ rules:
 	});
 
 	it("takes a custom field named by gid for an object the policy must show, to put it on and to take it off", async () => {
-		const { fake, gate } = await setupGate(`
+		const { fake, gate } = setupGate(`
 version: 1
-workspace: "1"
 rules:
   - allow: [workspace:read, project:read]
   - where: { project: "21" }
@@ -179,7 +178,7 @@ rules:
 	});
 
 	it("needs custom_field:delete to take off a custom field local to the project, which goes with it", async () => {
-		const { fake, gate } = await setupGate(FIELD_SETTINGS);
+		const { fake, gate } = setupGate(FIELD_SETTINGS);
 		const local = await putField(gate, LOCAL_FIELD);
 		const removed = await remove(gate, local);
 		expect(removed.status).toBe(403);
@@ -192,10 +191,10 @@ rules:
 	});
 
 	it("takes a library custom field off without custom_field:delete, and a local one with it", async () => {
-		const library = await setupGate(FIELD_SETTINGS);
+		const library = setupGate(FIELD_SETTINGS);
 		await putField(library.gate, "61");
 		await expect(remove(library.gate, "61")).resolves.toMatchObject({ status: 200 });
-		const { gate } = await setupGate(`${FIELD_SETTINGS}  - allow: [custom_field:delete]\n`);
+		const { gate } = setupGate(`${FIELD_SETTINGS}  - allow: [custom_field:delete]\n`);
 		const local = await putField(gate, LOCAL_FIELD);
 		await expect(remove(gate, local)).resolves.toMatchObject({ status: 200 });
 		await expect(

@@ -2,15 +2,15 @@
 
 ## Policy
 
-A policy names one workspace and lists rules.
+A policy is a list of rules.
 Each rule has a scope (`where`), the actions it allows or denies there, and optionally constraints on the requests made there.
+A rule without a scope holds for everything the token reaches, in whatever workspace: a policy belongs to no workspace, and a rule names one only to speak of that workspace alone.
 
 ```yaml
 version: 1
-workspace: "1200000000000001" # Acme
 
 rules:
-  # No `where`: the whole workspace. Read everything.
+  # No `where`: everything the token reaches. Read it all.
   - allow: [read]
 
   # Everything the Platform team owns is writable (create and update, no delete).
@@ -50,24 +50,25 @@ rules:
 
 A policy names every object by its gid, written in quotes.
 A name tells no object from another: two projects may share one, and anybody who may rename a project would decide what a rule covers.
-So a rule holds for the object it was written for, whatever that object is called later, and reading a policy asks nothing of Asana but who the token belongs to and what the workspace is called.
+So a rule holds for the object it was written for, whatever that object is called later, and reading a policy asks nothing of Asana but who the token belongs to.
 Say what a gid stands for in a comment.
-The gid of a project, a task, a team, a tag or a portfolio is the number in its Asana URL, and `asana-gate init` lists those of the workspace's teams and projects in the policy it writes; a section, a custom field, an option of one and a user have no such URL, so theirs is read with a request, such as `asana-gate api GET /projects/<gid>/sections`.
-`asana-gate check` fails on a gid that names nothing of the kind a scope or a constraint expects there, on an object of another workspace, and on a value a custom field cannot hold; `asana-gate explain <gid>` tells what a gid names and how the policy treats it.
+The gid of a project, a task, a team, a tag or a portfolio is the number in its Asana URL, and `asana-gate init` lists those of the token's workspaces, with their teams and projects, in the policy it writes; a section, a custom field, an option of one and a user have no such URL, so theirs is read with a request, such as `asana-gate api GET /projects/<gid>/sections`.
+`asana-gate check` fails on a gid that names nothing of the kind a scope or a constraint expects there, on a workspace that is none of the token's, on an object outside the workspace its rule names, and on a value a custom field cannot hold; `asana-gate explain <gid>` tells what a gid names and how the policy treats it.
 Every scope key accepts one gid or a list (any of them matches).
 
 ### Scopes
 
 | Key              | Matches                                                                                  | Level |
 | ---------------- | ---------------------------------------------------------------------------------------- | ----- |
-| _(none)_         | the whole workspace                                                                      | 0     |
-| `team`           | the team and every project in it                                                         | 1     |
-| `portfolio`      | the portfolio, its nested portfolios, and every project in them                          | 1     |
-| `unhomed: true`  | tasks that belong to no project (and inherit none from a parent task)                    | 1     |
-| `project`        | the project and everything in it                                                         | 2     |
-| `section`        | the section and the tasks in it                                                          | 3     |
-| `subtree`        | a task (gid) and all of its subtasks, recursively                                        | 4     |
-| `task`           | exactly that task (gid)                                                                  | 5     |
+| _(none)_         | everything the token reaches, in whatever workspace                                      | 0     |
+| `workspace`      | the workspace (or organization) and everything in it                                     | 1     |
+| `team`           | the team and every project in it                                                         | 2     |
+| `portfolio`      | the portfolio, its nested portfolios, and every project in them                          | 2     |
+| `unhomed: true`  | tasks that belong to no project (and inherit none from a parent task)                    | 2     |
+| `project`        | the project and everything in it                                                         | 3     |
+| `section`        | the section and the tasks in it                                                          | 4     |
+| `subtree`        | a task (gid) and all of its subtasks, recursively                                        | 5     |
+| `task`           | exactly that task (gid)                                                                  | 6     |
 | `tag`            | filter: tasks carrying the tag                                                           | +     |
 | `assignee`       | filter: tasks assigned to `me` (the token's user) or to a user's gid                     | +     |
 | `custom_field`   | filter: tasks whose field (by gid) holds one of the values (see below)                   | +     |
@@ -89,6 +90,8 @@ Stories, attachments and time entries follow their task (a story on a goal and a
 A webhook follows the object it watches, which may be a task or a team as well.
 Project templates and team memberships follow their team, as does a goal that has one, and a goal relationship follows the goal it supports.
 Tags, users, custom field definitions, tables, records and most administrative resources live at workspace level.
+An object in several workspaces must be allowed in each of them, as a task in several projects must: a user is in each workspace they share with the token's user, the only ones Asana tells of.
+A custom field, a custom type, a time period, a time tracking category and an out-of-office entry do not tell which workspace they are in: one that a list brings, or that a request makes, is in the workspace the list or the request is made in, and one named by gid alone could be in any of the token's, so it must be allowed in each (with a token in one workspace, that one).
 
 ### Actions
 
@@ -123,7 +126,7 @@ A rule takes part only for the actions it names, so a scope is made read-only wi
 `read` is the prerequisite of every other verb: an object whose `read` is not allowed is invisible, whatever else a rule says.
 
 Some verbs are implied by the request body: updating a task's `completed` needs `task:complete`, and so does the `approval_status` of an approval task, which Asana keeps in step with it (a new approval task in a status other than pending counts as completed, too); its `assignee` needs `task:assign`, a project's `archived` needs `project:archive`; every other member needs `update`.
-A custom field defined in place where one is put on a project, a portfolio, a goal or a table is created by that request, so it needs `custom_field:create` in the workspace as well, and the constraints on `custom_field` shape the definition.
+A custom field defined in place where one is put on a project, a portfolio, a goal or a table is created by that request in the workspace of that object (unless the definition names another), so it needs `custom_field:create` there as well, and the constraints on `custom_field` shape the definition.
 One named by gid must be visible to the policy, like any object a request names, to be put on and to be taken off; so must the table a new record goes into, and the tables a record search filters by.
 So must the objects a create or an update sets a `reference` custom field to: a value that names a hidden object is refused with the 404 of one that names nothing.
 Only its definition tells such a field from any other, so the gate reads the definition of each custom field a request sets, once per request.
@@ -227,8 +230,9 @@ Limits count per rule and action inside one gate process, over a sliding window,
    This goes for every object that has a place, its own or that of the object it lives in (a project's status update, the story a notification names); an object that lives at workspace level (a task's `assignee` and `tags`, a record a custom field holds) stays where a visible object names it, without the members the policy redacts.
    An object is answered with the fields the request asked for, without those the gate read beside them to judge it; the objects of a list asked for without `opt_fields` carry their `gid` and name, or what tells apart an object that has no name.
 10. Every request is judged by what Asana says while it runs.
-    What the gate learns to place an object (the project a task is in, the parent of a subtask, what a portfolio holds) it asks for once per request and keeps no longer than the request; once a request has written, it asks again for what judges the answer.
-    So a request costs a read for each object it must place beside the request itself: mostly one, none for what the answer carries itself (a task's project, section and team, the ancestors of a subtask), and one listing of each portfolio the policy names, since Asana tells what a portfolio holds and not which portfolios hold a project.
+    What the gate learns to place an object (the project a task is in, the parent of a subtask, what a portfolio holds) it asks for once per request, or per tool call whose parts pass together, and keeps no longer than that; once a request has written, it asks again for what judges the answer.
+    So a request costs a read for each object it must place beside the request itself: mostly one, none for what an answer carries itself (a task's project, section and team, a project's team and latest status update, the ancestors of a subtask, an object a list brought), and one listing of each portfolio the policy names or holds, since Asana tells what a portfolio holds and not which portfolios hold a project.
+    A project or a section is matched by its name only when a rule names a name, so only then is one read that an answer names without its name.
 
 Rule order in the file does not matter.
 `asana-gate explain <gid>` shows how the policy treats one object, which rules decided each action, and the constraints in force on it.
@@ -240,6 +244,6 @@ Every one of them that exists is read, and an action is allowed only when every 
 So your own policy is the most you can ever do in any project, the administrator's the most anyone on the machine can do, and the project's what this project allows within those bounds; a file that does not mention an action denies it, exactly as a lone policy would.
 With `allow: [read]` in one file and `allow: [task:read]` in another, only tasks can be read, whichever file says which; with `allow: [team:read]` in one and `allow: [task:read]` in the other, nothing can.
 Constraints add up across files the way matching rules of one file do, `fields` allowlists intersect, and where two files `apply` the same member at equal specificity the stronger wins: the administrator's, then the project's, then yours.
-A file other than the project's may leave `workspace` out, and is then in force wherever the project's policy is; one that names another workspace is not in force there, which `check` reports.
+Every file is in force everywhere: one that is to speak of a single workspace says so in its rules, and allows what it leaves to the others with a rule that names no scope.
 When the project has no policy, yours is the policy, bounded by the administrator's; when only the administrator's exists, it is the policy.
 `check` lists every file in force, and messages name a rule by its file when there are several (`user rules[2]`).

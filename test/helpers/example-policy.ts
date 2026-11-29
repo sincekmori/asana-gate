@@ -5,12 +5,11 @@ import { compilePolicy } from "../../src/policy/compile.ts";
 import { EMPTY, type Facts } from "../../src/policy/evaluate.ts";
 import { parsePolicy } from "../../src/policy/load.ts";
 import type { Policy } from "../../src/policy/types.ts";
-import { CONTEXT } from "./world.ts";
+import { ME } from "./world.ts";
 
 /** The policy of the design document, written against the world of ./world.ts. */
 export const EXAMPLE = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { team: "11" }
@@ -38,9 +37,9 @@ rules:
 export function taskIn(project: string, section?: string, extra: Partial<Facts> = {}): Facts {
 	const team = project === "23" ? "12" : "11";
 	return {
-		workspace: "1",
 		branches: [
 			{
+				workspace: "1",
 				team,
 				portfolios: EMPTY,
 				project,
@@ -60,4 +59,4 @@ export const tagged = (project: string, tag: string): Facts =>
 	taskIn(project, undefined, { tags: new Set([tag]) });
 
 /** The example policy, compiled once. */
-export const examplePolicy: Policy = compilePolicy(parsePolicy(EXAMPLE), CONTEXT);
+export const examplePolicy: Policy = compilePolicy(parsePolicy(EXAMPLE), ME);

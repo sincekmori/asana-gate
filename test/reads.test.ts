@@ -5,14 +5,13 @@ import { describe, expect, it } from "vitest";
 
 import type { Gate } from "../src/gate/gate.ts";
 import { type Body, data, type Fake, items, setupGate } from "./helpers/gate.ts";
-import { PROJECT_POLICY, requests, TEAM_POLICY } from "./helpers/requests.ts";
+import { asked, PROJECT_POLICY, requests, TEAM_POLICY } from "./helpers/requests.ts";
 
 const TASK_READ = ["task:read"];
 
 /** One read per 1 h in project 21; reads in project 22 need a confirmation. */
 const LIMITED = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -41,7 +40,7 @@ const readsOf = (gids: readonly string[], fields: readonly string[]): Body => ({
 
 describe("a GET by gid", () => {
 	it("is answered from the one request that checks it, cut back to the caller's fields", async () => {
-		const { fake, gate } = await setupGate(TEAM_POLICY);
+		const { fake, gate } = setupGate(TEAM_POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/tasks/101",
@@ -62,7 +61,7 @@ describe("a GET by gid", () => {
 	});
 
 	it("answers the whole object when the caller names no fields", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({ method: "GET", path: "/tasks/101" });
 		expect(data(response.body)).toMatchObject({
 			gid: "101",
@@ -76,20 +75,20 @@ describe("a GET by gid", () => {
 	});
 
 	it("fetches the project's team the whole object lacks", async () => {
-		const { fake, gate } = await setupGate(TEAM_POLICY);
+		const { fake, gate } = setupGate(TEAM_POLICY);
 		await gate.execute({ method: "GET", path: "/tasks/101" });
 		expect(requests(fake)).toStrictEqual(["GET /tasks/101", "GET /projects/21"]);
 	});
 
 	it("fetches a subtask's parent once, to place it and to check the reference", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({ method: "GET", path: "/tasks/104" });
 		expect(data(response.body).parent).toMatchObject({ gid: "101", name: "T1" });
 		expect(requests(fake)).toStrictEqual(["GET /tasks/104", "GET /tasks/101"]);
 	});
 
 	it("answers a member the caller selects alone as Asana does, loading the facts beside it", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/tasks/104",
@@ -107,7 +106,7 @@ describe("a GET by gid", () => {
 	});
 
 	it("reads the object afresh every time", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const request = { method: "GET", path: "/tasks/101", query: { opt_fields: "name" } } as const;
 		await gate.execute(request);
 		rename(fake, "101", "T1 renamed");
@@ -117,14 +116,14 @@ describe("a GET by gid", () => {
 	});
 
 	it("still answers 404 for a hidden object", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({ method: "GET", path: "/tasks/102" });
 		expect(response.status).toBe(404);
 		expect(requests(fake)).toStrictEqual(["GET /tasks/102"]);
 	});
 
 	it("keeps a limit on the read, counted before anything is answered", async () => {
-		const { fake, gate } = await setupGate(LIMITED);
+		const { fake, gate } = setupGate(LIMITED);
 		await expect(read(gate, "101")).resolves.toMatchObject({ status: 200 });
 		const limited = await read(gate, "101");
 		expect(limited.status).toBe(429);
@@ -133,7 +132,7 @@ describe("a GET by gid", () => {
 	});
 
 	it("keeps a confirmation of the read, asked before anything is answered", async () => {
-		const { fake, gate } = await setupGate(LIMITED);
+		const { fake, gate } = setupGate(LIMITED);
 		const unconfirmed = await read(gate, "107");
 		expect(unconfirmed.status).toBe(428);
 		expect(unconfirmed.body).not.toHaveProperty("data");
@@ -141,14 +140,14 @@ describe("a GET by gid", () => {
 	});
 
 	it("is sent as usual when the caller's fields are not plain paths", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		await gate.execute({ method: "GET", path: "/tasks/101", query: { opt_fields: "this.name" } });
 		expect(requests(fake)).toStrictEqual(["GET /tasks/101", "GET /tasks/101"]);
 		expect(fake.calls[1]?.url.searchParams.get("opt_fields")).toMatch(/^this\.name(?:,|$)/u);
 	});
 
 	it("is sent as usual for an operation the loader does not read by", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({ method: "GET", path: "/project_statuses/91" });
 		expect(data(response.body).resource_type).toBe("project_status");
 		expect(requests(fake)).toStrictEqual([
@@ -161,7 +160,7 @@ describe("a GET by gid", () => {
 
 describe("a batch of reads", () => {
 	it("is answered from the reads that check its actions, without sending it", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const gids = [
 			"101",
 			"105",
@@ -193,9 +192,8 @@ describe("a batch of reads", () => {
 	});
 
 	it("sends only its other actions, and keeps every result in its place", async () => {
-		const { fake, gate } = await setupGate(`
+		const { fake, gate } = setupGate(`
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { project: "21" }
@@ -227,7 +225,6 @@ rules:
 /** Everything is readable, but no project whose name starts with "Back" (project 21 is Backend). */
 const NAMED_HIDDEN = `
 version: 1
-workspace: "1"
 rules:
   - allow: [read]
   - where: { name: { prefix: "Back" } }
@@ -246,7 +243,7 @@ async function membershipsOf(gate: Gate, gid: string, fields: string): Promise<u
 
 describe("the project and the section a task is in", () => {
 	it("are judged by what placed the task, their names read from the answer, without a request for either", async () => {
-		const { fake, gate } = await setupGate(NAMED_HIDDEN);
+		const { fake, gate } = setupGate(NAMED_HIDDEN);
 		const fields = "memberships.project.name,memberships.section.name";
 		await expect(membershipsOf(gate, "101", fields)).resolves.toMatchObject([
 			{ project: null, section: { gid: "31", name: "Backlog" } },
@@ -258,7 +255,7 @@ describe("the project and the section a task is in", () => {
 	});
 
 	it("are read from Asana when the answer carries no name to judge them by", async () => {
-		const { fake, gate } = await setupGate(NAMED_HIDDEN);
+		const { fake, gate } = setupGate(NAMED_HIDDEN);
 		await expect(
 			membershipsOf(gate, "101", "memberships.project.resource_type"),
 		).resolves.toMatchObject([{ project: null }]);
@@ -266,7 +263,7 @@ describe("the project and the section a task is in", () => {
 	});
 
 	it("cost the items of a list no request either", async () => {
-		const { fake, gate } = await setupGate(NAMED_HIDDEN);
+		const { fake, gate } = setupGate(NAMED_HIDDEN);
 		const response = await gate.execute({
 			method: "GET",
 			path: "/projects/22/tasks",
@@ -284,10 +281,10 @@ describe("the project and the section a task is in", () => {
 
 describe("an object read to answer a request", () => {
 	it("is not asked for again to place what it shows that lives in it", async () => {
-		const { fake, gate } = await setupGate(PROJECT_POLICY);
+		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({ method: "GET", path: "/projects/21" });
 		// The project's status update lives in the project, which the read itself brought.
 		expect(data(response.body).current_status_update).toMatchObject({ gid: "91" });
-		expect(requests(fake).filter((request) => request === "GET /projects/21")).toHaveLength(1);
+		expect(asked(fake, "GET /projects/21")).toBe(1);
 	});
 });

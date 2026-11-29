@@ -80,9 +80,7 @@ async function runMcp(argv: readonly string[], version: string): Promise<number>
 	}
 	const gate = await openGate(context);
 	const { policy } = gate;
-	context.logger.info(
-		`policy loaded: workspace ${policy.workspaceName} (${policy.workspace}), ${policy.rules.length} rules`,
-	);
+	context.logger.info(`policy loaded: ${policy.rules.length} rules`);
 	const serving: Serving = await (mcp.transport === "stdio"
 		? Promise.resolve(serveOverStdio(gate, version, context.logger))
 		: serveHttp({

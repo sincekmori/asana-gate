@@ -18,6 +18,8 @@ class PortfolioIndex {
 	private readonly projects = new Map<string, Set<string>>();
 	/** portfolio gid → itself and the policy portfolios (transitively) containing it */
 	private readonly portfolios = new Map<string, Set<string>>();
+	/** portfolio gid → what it holds, listed once however many paths lead to it */
+	private readonly listings = new Map<string, Promise<AsanaObject[]>>();
 	private readonly client: AsanaClient;
 	private readonly logger: Logger;
 
@@ -43,12 +45,17 @@ class PortfolioIndex {
 		return this.portfolios.get(portfolioGid) ?? new Set([portfolioGid]);
 	}
 
-	private async walk(portfolio: string, lineage: readonly string[]): Promise<void> {
-		const own = this.portfolios.get(portfolio) ?? new Set<string>();
-		for (const gid of lineage) {
-			own.add(gid);
+	/** What a portfolio holds, listed once; nothing when it is not there or not readable. */
+	private itemsOf(portfolio: string): Promise<AsanaObject[]> {
+		let listing = this.listings.get(portfolio);
+		if (listing === undefined) {
+			listing = this.listItems(portfolio);
+			this.listings.set(portfolio, listing);
 		}
-		this.portfolios.set(portfolio, own);
+		return listing;
+	}
+
+	private async listItems(portfolio: string): Promise<AsanaObject[]> {
 		const items: AsanaObject[] = [];
 		try {
 			for await (const item of this.client.paginate<AsanaObject>(`/portfolios/${portfolio}/items`, {
@@ -56,6 +63,7 @@ class PortfolioIndex {
 			})) {
 				items.push(item);
 			}
+			return items;
 		} catch (error) {
 			// Only a portfolio that is not there (or not readable) is empty; a rate
 			// limit or an expired token fails the request instead of silently
@@ -64,10 +72,19 @@ class PortfolioIndex {
 				this.logger.warn(
 					`portfolio ${portfolio} is not readable (${error.status}); treating as empty`,
 				);
-				return;
+				return [];
 			}
 			throw error;
 		}
+	}
+
+	private async walk(portfolio: string, lineage: readonly string[]): Promise<void> {
+		const own = this.portfolios.get(portfolio) ?? new Set<string>();
+		for (const gid of lineage) {
+			own.add(gid);
+		}
+		this.portfolios.set(portfolio, own);
+		const items = await this.itemsOf(portfolio);
 		const nested: Promise<void>[] = [];
 		for (const item of items) {
 			const gid = stringOf(item.gid) ?? "";
