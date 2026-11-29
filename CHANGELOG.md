@@ -1,5 +1,30 @@
 # asana-gate
 
+## 0.7.0
+
+### Minor Changes
+
+- 5aed3d5: A policy no longer belongs to a workspace: the `workspace` key of a policy file is gone, and a rule without `where` now holds for everything the token reaches, in whatever workspace.
+  A rule speaks of one workspace alone with the new scope `where: { workspace: "<gid>" }`, which sits above `team` and below a rule without a scope, so every level in `check` and in the documentation is one higher than it was.
+  `asana-gate init` no longer asks for a workspace: the policy it writes reads everything, and lists each workspace of the token with its teams and projects to pick gids from.
+  Every policy file is now in force everywhere, where one that named another workspace used to be set aside: a file that is to speak of a single workspace says so in its rules.
+  An object in several workspaces must be allowed in each, as a task in several projects must: a user is in each workspace they share with the token's user.
+  A custom field, a custom type, a time period, a time tracking category or an out-of-office entry, which do not tell their workspace, is in the workspace of the list that brings it or of the request that makes it, and named by gid alone could be in any of the token's, so it must be allowed in each.
+  Every tool and command that works in a workspace takes its gid as `workspace` (`--workspace`): left out, it means the workspace of the token's user when the policy shows only one, and with several the request is refused until it names one.
+  The server's instructions name the workspaces of the user that the policy shows, and `asana-gate check` lists the token's workspaces and reports a rule that names another, or an object outside the workspace its rule names.
+  A request that names no workspace, such as `GET /users/{gid}`, no longer needs `workspace:read`: only a request made in a workspace needs that workspace to be visible.
+  In the library, `Policy` has no `workspace` and `workspaceName`, `compilePolicy` and `compilePolicies` take the token's user (`Me`, which now holds the user's `workspaces`), and each `Branch` of `Facts` holds the `workspace` it is in, where `Facts` held one `workspace`.
+
+### Patch Changes
+
+- 5aed3d5: The values of an event's `change` are now shown like every other object an answer nests: a hidden object is still `null`, and an object that lives at workspace level, such as the user an assignee change names, now stays as it does wherever a visible object names it, where it used to be cleared when the policy did not allow reading it at workspace level.
+  A value of no type the gate models, such as an enum option, is no longer probed as five types and cleared.
+- 5aed3d5: The gate now asks Asana less for the same answers, judging each object as before.
+  An object a list or an answer brought is no longer asked for again within the request to place what it shows, and a project's latest status update and its brief are placed by the project that holds them, so a page of projects with their status updates takes one request where it took two per project.
+  A project's team is judged by the project that names it, and a project or a section a task's answer names without its name by the task, unless a rule names a name.
+  The parts a tool call includes (a task's comments and subtasks, a project's sections) share what its request read, where each used to read the task or the project again.
+  A portfolio held by several of the portfolios a policy names is listed once per request, and `asana-gate check` reads each custom field once, together with what tells the values it can hold.
+
 ## 0.6.0
 
 ### Minor Changes
