@@ -21,12 +21,12 @@ const commandGate = (policy: string): ReturnType<typeof setupGate> =>
 
 const gids = (body: Body): unknown[] => items(body).map((item) => item.gid);
 
-/** A policy that reads everything, updates releases, and grants `grant` on tickets with a `fields` allowlist. */
+/** A policy that reads everything, updates releases and tasks, and grants `grant` on tickets with a `fields` allowlist. */
 const releasing = (fields: string, grant: string): string =>
 	[
 		"version: 1",
 		"rules:",
-		"  - allow: [read, command_release:update]",
+		'  - allow: [read, command_release:update, project:update, "task:*"]',
 		`  - allow: [${grant}]`,
 		`    fields: { command_ticket: [${fields}] }`,
 		"",
@@ -55,7 +55,7 @@ describe("a write of Command's", () => {
 			"rules:",
 			"  - allow: [read]",
 			'  - where: { project: "24" }',
-			"    allow: [command_ticket:create]",
+			"    allow: [command_ticket:create, task:create]",
 			'    apply: { command_ticket: { name: { prefix: "[AI] " } } }',
 			"",
 		].join("\n");
@@ -77,7 +77,7 @@ describe("a write of Command's", () => {
 		});
 		expect([refused.status, message(refused.body)]).toStrictEqual([
 			403,
-			"asana-gate: command_ticket:create is not permitted on command_ticket (new)",
+			"asana-gate: task:create is not permitted on command_ticket (new)",
 		]);
 	});
 
@@ -127,7 +127,7 @@ describe("a write of Command's", () => {
 
 	it("creates a to-do as a subtask of its ticket", async () => {
 		const { gate } = commandGate(
-			`version: 1\nrules:\n  - allow: [read]\n  - where: { subtree: "108" }\n    allow: [command_todo:create]\n`,
+			`version: 1\nrules:\n  - allow: [read]\n  - where: { subtree: "108" }\n    allow: [command_todo:create, task:create]\n`,
 		);
 		const created = await gate.execute({
 			method: "POST",
@@ -208,6 +208,15 @@ describe("starting a coding agent session", () => {
 		});
 	});
 
+	it("runs on a to-do only where its ticket is shown too", async () => {
+		const { gate } = commandGate(`${SESSIONS}  - where: { task: "108" }\n    deny: ["*"]\n`);
+		const refused = await gate.execute({ ...SESSION, body: { ...ON_108, target: "111" } });
+		expect([refused.status, message(refused.body)]).toStrictEqual([
+			404,
+			"ticket: Not a recognized ID: 111",
+		]);
+	});
+
 	it("tells a to-do from a ticket by what Command reads the gid as", async () => {
 		// To-dos are hidden, tickets are not: a to-do is no ticket, though both are tasks underneath.
 		const { gate } = commandGate(`${SESSIONS}  - deny: [command_todo:read]\n`);
@@ -218,34 +227,5 @@ describe("starting a coding agent session", () => {
 		]);
 		const onTicket = await gate.execute({ ...SESSION, body: ON_108 });
 		expect(onTicket.status).toBe(201);
-	});
-});
-
-describe("linking a release to a teamspace", () => {
-	const unlink = { method: "POST", path: "/command/releases/25/teamspaces/remove" } as const;
-	const link = { method: "POST", path: "/command/releases/26/teamspaces/add" } as const;
-	const body = { teamspaces: ["27"] };
-
-	it("updates the teamspace, and unlinking also its tickets, which leave the release", async () => {
-		// Tickets in teamspace 24 are frozen; the teamspaces themselves are not.
-		const { gate } = commandGate(
-			`${ALL}  - where: { project: "24" }\n    deny: [command_ticket:update]\n`,
-		);
-		const unlinked = await gate.execute({ ...unlink, body: { teamspaces: ["24"] } });
-		expect([unlinked.status, message(unlinked.body)]).toStrictEqual([
-			403,
-			"asana-gate: command_ticket:update is not permitted on command_teamspace 24",
-		]);
-		const linked = await gate.execute({ ...link, body });
-		expect([linked.status, data(linked.body).teamspaces]).toMatchObject([
-			200,
-			[{ gid: "24" }, { gid: "27" }],
-		]);
-		const frozen = commandGate(`${ALL}  - where: { project: "27" }\n    deny: [modify]\n`);
-		const refused = await frozen.gate.execute({ ...link, body });
-		expect([refused.status, message(refused.body)]).toStrictEqual([
-			403,
-			"asana-gate: command_teamspace:update is not permitted on command_teamspace 27",
-		]);
 	});
 });

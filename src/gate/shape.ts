@@ -1,11 +1,13 @@
 // Copyright 2026 Shinsuke Mori
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Resource } from "../catalog/resources.ts";
+import { requestMembers } from "../catalog/members.ts";
+import { membersUnderneath, type Resource, STANDS_FOR, UNDERLYING } from "../catalog/resources.ts";
 import { REFERENCE_MEMBERS } from "../policy/compile-values.ts";
 import {
 	applyApplication,
 	checkRequirement,
+	type FieldApplication,
 	type FieldRequirement,
 } from "../policy/constraints.ts";
 import { constraintsFor } from "../policy/effective.ts";
@@ -74,6 +76,90 @@ async function withUserGids(value: unknown, loader: ShapeScope["loader"]): Promi
 }
 
 /**
+ * The member of a request for an object of Command's that a request member
+ * of the object underneath is, when Command takes one: the one member that
+ * stands for it alone (a ticket's `description` for a task's `notes`), or
+ * the member of the same name (`name`, `assignee`); `undefined` for one that
+ * Command does not take, such as a task's `tags` or one of its custom fields.
+ */
+function counterpartOf(resource: Resource, member: string): string | undefined {
+	const takes = requestMembers(resource) ?? new Set<string>();
+	const standing = Object.entries(STANDS_FOR[resource] ?? {});
+	const alone = standing.filter(([, beneath]) => beneath.length === 1 && beneath[0] === member);
+	const [first] = alone;
+	if (first !== undefined) {
+		return alone.length === 1 && takes.has(first[0]) ? first[0] : undefined;
+	}
+	const renamed = standing.some(([own]) => own === member);
+	return !renamed && takes.has(member) ? member : undefined;
+}
+
+/** A constraint key (`notes`, `custom_fields.<gid>`) of the object underneath, as the key of Command's request it is, if it is one. */
+function keyOf(resource: Resource, key: string): string | undefined {
+	const [member = key, ...rest] = key.split(".");
+	const counterpart = counterpartOf(resource, member);
+	return counterpart === undefined ? undefined : [counterpart, ...rest].join(".");
+}
+
+/** The constraints on a request for an object of `resource`: its own, and for one of Command's those on the object underneath, through the members that stand for theirs. */
+interface InForce {
+	readonly applied: [string, FieldApplication][];
+	readonly forbidden: string[];
+	readonly required: [string, readonly FieldRequirement[]][];
+	/** What the constraints underneath ask of a member Command does not take. */
+	readonly problems: string[];
+}
+
+function inForce(scope: Scope, target: ShapeTarget): InForce {
+	const effective = constraintsFor(scope.policy, scope.facts);
+	const { members, resource, verb } = target;
+	// A constraint reaches the body when it names one of the members the body may carry.
+	const reaches = (key: string): boolean =>
+		members === undefined || members.has(key.split(".")[0] ?? key);
+	const own: InForce = {
+		applied: [...(effective.apply.get(resource) ?? [])].filter(([key]) => reaches(key)),
+		forbidden: [...(effective.forbid.get(resource) ?? [])].filter((key) => reaches(key)),
+		required: [...(effective.require.get(resource) ?? [])].filter(([key]) => reaches(key)),
+		problems: [],
+	};
+	const underlying = UNDERLYING[resource];
+	if (underlying === undefined) {
+		return own;
+	}
+	// What is created or updated through Command is the object underneath: its constraints hold, and one
+	// that would set or require a member Command does not take cannot be met.
+	const beneath = `${underlying}.`;
+	for (const [key, application] of effective.apply.get(underlying) ?? []) {
+		const mapped = keyOf(resource, key);
+		if (mapped !== undefined) {
+			own.applied.push([mapped, application]);
+		} else if (applyApplication(undefined, application, verb) !== undefined) {
+			own.problems.push(`${beneath}${key} is set by the policy, and Command does not take it`);
+		}
+	}
+	for (const key of effective.forbid.get(underlying) ?? []) {
+		const mapped = keyOf(resource, key);
+		if (mapped !== undefined) {
+			own.forbidden.push(mapped);
+		}
+	}
+	for (const [key, requirements] of effective.require.get(underlying) ?? []) {
+		const mapped = keyOf(resource, key);
+		if (mapped === undefined) {
+			const unmet = requirements.flatMap((requirement) =>
+				checkRequirement(undefined, requirement, { verb }),
+			);
+			own.problems.push(
+				...unmet.map((violation) => `${beneath}${key} ${violation}, and Command does not take it`),
+			);
+		} else {
+			own.required.push([mapped, requirements]);
+		}
+	}
+	return own;
+}
+
+/**
  * Shapes a create or update request body under the constraints in force for
  * its target: applies the `apply` rules, then lists every `forbid` or
  * `require` rule the result does not satisfy. It refuses nothing itself: the
@@ -85,14 +171,7 @@ async function shapeBody(
 	target: ShapeTarget,
 	body: Readonly<Body>,
 ): Promise<Shaped> {
-	const effective = constraintsFor(scope.policy, scope.facts);
-	const { members, resource } = target;
-	// A constraint reaches the body when it names one of the members the body may carry.
-	const reaches = (key: string): boolean =>
-		members === undefined || members.has(key.split(".")[0] ?? key);
-	const applied = [...(effective.apply.get(resource) ?? [])].filter(([key]) => reaches(key));
-	const forbidden = [...(effective.forbid.get(resource) ?? [])].filter((key) => reaches(key));
-	const required = [...(effective.require.get(resource) ?? [])].filter(([key]) => reaches(key));
+	const { applied, forbidden, required, problems: unmet } = inForce(scope, target);
 	let data = { ...body };
 	for (const [key, application] of applied) {
 		const current = readMember(data, key);
@@ -101,7 +180,7 @@ async function shapeBody(
 			data = writeMember(data, key, next);
 		}
 	}
-	const problems: string[] = [];
+	const problems: string[] = [...unmet];
 	for (const key of forbidden) {
 		if (readMember(data, key) !== undefined) {
 			problems.push(`${key} may not be set`);
@@ -159,13 +238,23 @@ async function referencesIn(
 	return named.flat();
 }
 
-/** Removes the members the policy redacts for an object of `resource`. */
+/**
+ * Removes the members the policy redacts for an object of `resource`; for
+ * one of Command's, also those that stand for a member the policy redacts
+ * of the object underneath (a ticket's `description` for a task's `notes`).
+ */
 function redactObject(scope: Scope, resource: Resource, object: Body): Body {
-	const redact = constraintsFor(scope.policy, scope.facts).redact.get(resource);
-	if (redact === undefined || redact.size === 0) {
+	const { redact } = constraintsFor(scope.policy, scope.facts);
+	const own = redact.get(resource);
+	const underlying = UNDERLYING[resource];
+	const beneath = underlying === undefined ? undefined : redact.get(underlying);
+	if ((own?.size ?? 0) === 0 && (beneath?.size ?? 0) === 0) {
 		return object;
 	}
-	return Object.fromEntries(Object.entries(object).filter(([key]) => !redact.has(key)));
+	const redacted = (key: string): boolean =>
+		own?.has(key) === true ||
+		membersUnderneath(resource, key).some((member) => beneath?.has(member) === true);
+	return Object.fromEntries(Object.entries(object).filter(([key]) => !redacted(key)));
 }
 
 export { redactObject, referencesIn, shapeBody };

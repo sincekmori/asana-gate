@@ -107,6 +107,25 @@ describe("an object of Command's", () => {
 		expect([shown.status, gids(shown.body)]).toStrictEqual([200, []]);
 	});
 
+	it("names the first in order of the hidden or missing objects a request names", async () => {
+		const { gate } = commandGate(RELEASE_HIDDEN);
+		const filtered = (releases: string): ReturnType<typeof gate.execute> =>
+			gate.execute({ method: "GET", path: "/command/teamspaces/24/tickets", query: { releases } });
+		const hiddenFirst = await filtered("25,99999");
+		expect(message(hiddenFirst.body)).toBe("release: Not a recognized ID: 25");
+		const missingFirst = await filtered("99999,25");
+		expect(message(missingFirst.body)).toBe("release: Not a recognized ID: 99999");
+	});
+
+	it("shows the labels it holds as the policy says of its own place", async () => {
+		const ticket = await ticketUnder(
+			`${ALL}  - where: { project: "24" }\n    redact: { command_label: [name] }\n`,
+		);
+		expect(ticket.labels).toStrictEqual([
+			{ gid: "43", resource_type: "command_label", color: "blue" },
+		]);
+	});
+
 	it("takes actions of its own, which a task's do not grant", async () => {
 		const { gate } = commandGate(`version: 1\nrules:\n  - allow: [read, "task:*"]\n`);
 		const renamed = await gate.execute({

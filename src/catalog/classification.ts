@@ -3,7 +3,7 @@
 
 import { BATCH_LIMIT } from "../asana/client.ts";
 import { splitList } from "../asana/query.ts";
-import { badRequest, inAction, noRoute, notFound } from "../gate/errors.ts";
+import { badRequest, forbidden, inAction, noRoute, notFound } from "../gate/errors.ts";
 import {
 	type Membership,
 	membershipsOf,
@@ -12,7 +12,15 @@ import {
 	taskState,
 	workspaceLevel,
 } from "../gate/facts.ts";
-import { gidsOf, isObject, type Ref, refOf, resourceOfType, stringOf } from "../gate/objects.ts";
+import {
+	gidOf,
+	gidsOf,
+	isObject,
+	type Ref,
+	refOf,
+	resourceOfType,
+	stringOf,
+} from "../gate/objects.ts";
 import {
 	type Check,
 	dataOf,
@@ -30,7 +38,15 @@ import { isGid } from "../policy/schema.ts";
 import { type ObjectOperationId, objectOperationOf } from "./object-operations.ts";
 import type { OperationSpec } from "./operation-spec.ts";
 import { type OperationId, OPERATIONS } from "./operations.gen.ts";
-import { type Action, actionOf, FIELD_VERBS, type Resource, type Verb } from "./resources.ts";
+import {
+	type Action,
+	actionOf,
+	FIELD_VERBS,
+	membersUnderneath,
+	type Resource,
+	UNDERLYING,
+	type Verb,
+} from "./resources.ts";
 
 /** How an operation's scope is found, for documentation. */
 type ScopeKind = "path" | "body" | "query" | "workspace" | "filter" | "batch";
@@ -109,6 +125,21 @@ async function both<A, B>(first: Promise<A>, second: Promise<B>): Promise<[A, B]
 	return Promise.all([first, second]);
 }
 
+/**
+ * Awaits lookups together; when any fails, the refusal of the first of them
+ * in order comes, however they settled: a hidden object takes more requests
+ * to judge than one that is not there, and which refusal comes first must
+ * not tell them apart.
+ */
+async function inOrder<T>(lookups: readonly Promise<T>[]): Promise<T[]> {
+	const settled = await Promise.allSettled(lookups);
+	const refused = settled.find((result) => result.status === "rejected");
+	if (refused !== undefined) {
+		throw refused.reason;
+	}
+	return Promise.all(lookups);
+}
+
 /** The check an update body implies: special verbs for mapped members, `update` for the rest. */
 function updateCheck(
 	target: Target,
@@ -130,7 +161,19 @@ function updateCheck(
 	if (plain.length > 0 || actions.length === 0) {
 		actions.push(actionOf(resource, "update"));
 	}
-	return { target, actions, fields: { resource, keys: plain } };
+	// Through Command, a member that stands for one with a verb of its own on the object underneath
+	// needs that verb as well (a ticket's `assignee`, `task:assign`).
+	const underlying = UNDERLYING[resource];
+	const beneath = underlying === undefined ? {} : (FIELD_VERBS[underlying] ?? {});
+	for (const key of Object.keys(body)) {
+		for (const member of membersUnderneath(resource, key)) {
+			const verb = beneath[member];
+			if (underlying !== undefined && verb !== undefined) {
+				actions.push(actionOf(underlying, verb));
+			}
+		}
+	}
+	return { target, actions: [...new Set(actions)], fields: { resource, keys: plain } };
 }
 
 /**
@@ -257,7 +300,7 @@ interface BodyRef {
 }
 
 function bodyRefs(ctx: PlanContext, refs: readonly BodyRef[]): Promise<Check[]> {
-	return Promise.all(
+	return inOrder(
 		refs.flatMap((ref) =>
 			(ref.many === true ? ctx.bodyGids(ref.field) : [ctx.bodyGid(ref.field)]).map(async (gid) => ({
 				target: await ctx.probe(gid, ref.types),
@@ -641,7 +684,7 @@ function createTaskRule(scope: "body" | "path"): OperationRule {
 		const parentGid = scope === "path" ? pathGid(ctx) : ctx.bodyGid("parent");
 		const [parent, homes] = await both(
 			anchorIfGiven(ctx, "task", parentGid),
-			Promise.all(
+			inOrder(
 				membershipsOfBody(ctx.body).map(async (membership) => ({
 					membership,
 					project: await ctx.anchor("project", membership.project),
@@ -1286,7 +1329,7 @@ function naming(rule: OperationRule, named: (ctx: PlanContext) => readonly Named
 	return {
 		...rule,
 		async plan(ctx): Promise<Plan> {
-			const targets = await Promise.all(named(ctx).map(({ gid, types }) => ctx.probe(gid, types)));
+			const targets = await inOrder(named(ctx).map(({ gid, types }) => ctx.probe(gid, types)));
 			const plan = await rule.plan(ctx);
 			return {
 				...plan,
@@ -1415,7 +1458,11 @@ function accessTarget(gid: string | undefined): Named[] {
 
 // Command: a teamspace and a release are projects, a ticket is a task in its
 // teamspace and its releases, and a to-do a subtask of its ticket, so each is
-// judged where that project or task is (UNDERLYING in resources.ts).
+// judged where that project or task is, and an action on it needs the action
+// of the same verb on that project or task as well (UNDERLYING and
+// underlyingAction in resources.ts). Where a ticket is, its teamspace and its
+// releases, changes as a task's projects do: `add_project` and
+// `remove_project` on its task, and `create` where it lands.
 
 /** What a coding agent session runs on: a ticket, or one of its to-dos. */
 const COMMAND_WORK: readonly Resource[] = ["command_ticket", "command_todo"];
@@ -1430,15 +1477,6 @@ const LINKED_TEAMSPACES: BodyRef = {
 	types: ["command_teamspace"],
 	many: true,
 	actions: [actionOf("command_teamspace", "update")],
-};
-
-/**
- * The teamspaces a body unlinks a release from, which also takes their
- * tickets out of the release: tickets must be updatable there as well.
- */
-const UNLINKED_TEAMSPACES: BodyRef = {
-	...LINKED_TEAMSPACES,
-	actions: [actionOf("command_teamspace", "update"), actionOf("command_ticket", "update")],
 };
 
 /** The rule, with the objects its body names in `refs` checked after its own checks. */
@@ -1461,18 +1499,98 @@ async function commandHome(
 	return { membership: { project: gid, section: undefined }, project: await ctx.anchor(type, gid) };
 }
 
+/** The teamspace a ticket is in, as Command tells it; `undefined` for one in releases alone. */
+async function teamspaceOf(ctx: PlanContext, ticket: string): Promise<string | undefined> {
+	const shown = await ctx.loader.readFields("command_ticket", ticket, ["teamspace"]);
+	return gidOf(shown?.teamspace);
+}
+
+/**
+ * The checks of putting a ticket into a project of Command's (its teamspace
+ * or a release) or of taking it out, as of a task added to a project or
+ * removed from it: `add_project` (and `create` where it lands, unless it is
+ * there already) or `remove_project` on its task, besides the update of the
+ * ticket's `member`.
+ */
+function homeChecks(
+	ticket: Target,
+	project: Target,
+	change: { readonly adding: boolean; readonly member: string },
+): Check[] {
+	const fields = { resource: "command_ticket", keys: [change.member] } as const;
+	const verb = change.adding ? "add_project" : "remove_project";
+	const update: Check = {
+		target: ticket,
+		actions: [actionOf("command_ticket", "update"), actionOf("task", verb)],
+		fields,
+	};
+	const there = membershipsOf(ticket.object ?? {}).some((home) => home.project === project.gid);
+	return change.adding && !there
+		? [
+				update,
+				{
+					target: homedIn(ticket, project.facts),
+					actions: [actionOf("command_ticket", "create")],
+				},
+			]
+		: [update];
+}
+
+/**
+ * The checks of linking a release to a teamspace as a side effect, which
+ * Asana does when a ticket of the teamspace goes into a release not linked
+ * to it yet: the teamspace is updated, as linking it is. A teamspace the
+ * policy hides refuses the request with a 403 on the release, which names
+ * no hidden object.
+ */
+async function sideLinks(
+	ctx: PlanContext,
+	links: readonly { readonly release: string; readonly teamspace: string }[],
+): Promise<Check[]> {
+	const pending = await inOrder(
+		links.map(async (link) => {
+			const shown = await ctx.loader.readFields("command_release", link.release, ["teamspaces"]);
+			return gidsOf(shown?.teamspaces).includes(link.teamspace) ? undefined : link;
+		}),
+	);
+	const unlinked = pending.filter((link) => link !== undefined);
+	const teamspaces = await inOrder(
+		unlinked.map((link) => ctx.loader.named("command_teamspace", link.teamspace)),
+	);
+	const update = actionOf("command_teamspace", "update");
+	return teamspaces.map((loaded, index): Check => {
+		const { release, teamspace } = unlinked[index] ?? { release: "", teamspace: "" };
+		if (loaded === undefined || !isVisible(ctx.policy, loaded.facts, "command_teamspace")) {
+			throw forbidden(update, "command_release", release);
+		}
+		return {
+			target: { type: "command_teamspace", gid: teamspace, facts: loaded.facts },
+			actions: [update],
+		};
+	});
+}
+
 /** `POST /command/tickets`: a task created in its teamspace and its releases, as a task is in its projects. */
 const createTicketRule = make(
 	{ resource: "command_ticket", verb: "create", scope: "body" },
 	async (ctx) => {
 		const teamspace = ctx.bodyGid("teamspace");
-		const homes = await Promise.all([
+		const releases = ctx.bodyGids("releases");
+		const homes = await inOrder([
 			...(teamspace === undefined ? [] : [commandHome(ctx, "command_teamspace", teamspace)]),
-			...ctx.bodyGids("releases").map((gid) => commandHome(ctx, "command_release", gid)),
+			...releases.map((gid) => commandHome(ctx, "command_release", gid)),
 		]);
 		const { target, data } = await newTask(ctx, "command_ticket", { parent: undefined, homes });
+		// A release not linked to the ticket's teamspace yet gets linked.
+		const links =
+			teamspace === undefined
+				? []
+				: await sideLinks(
+						ctx,
+						releases.map((release) => ({ release, teamspace })),
+					);
 		return {
-			checks: [{ target, actions: [actionOf("command_ticket", "create")] }],
+			checks: [{ target, actions: [actionOf("command_ticket", "create")] }, ...links],
 			data,
 			response: { kind: "item", type: "command_ticket" },
 		};
@@ -1480,9 +1598,10 @@ const createTicketRule = make(
 );
 
 /**
- * `PUT /command/tickets/{gid}`: an update whose body names another teamspace
- * moves the ticket there, which needs `create` there (and the teamspace must
- * be visible), as adding a task to a project does.
+ * `PUT /command/tickets/{gid}`: an update whose body names another
+ * teamspace, or none, takes the ticket out of the one it is in and puts it
+ * into the other, as removing a task from a project and adding it to
+ * another would.
  */
 const updateTicketRule = make(
 	{ resource: "command_ticket", verb: "update", scope: "path" },
@@ -1495,21 +1614,21 @@ const updateTicketRule = make(
 			resource: "command_ticket",
 			verb: "update",
 		});
-		const moves =
-			teamspace !== undefined &&
-			!membershipsOf(ticket.object ?? {}).some((home) => home.project === teamspace.gid);
+		const current = "teamspace" in ctx.body ? await teamspaceOf(ctx, ticket.gid) : undefined;
+		const leaving =
+			current !== undefined && current !== teamspace?.gid
+				? [{ target: ticket, actions: [actionOf("task", "remove_project")] }]
+				: [];
+		const entering =
+			teamspace !== undefined && teamspace.gid !== current
+				? homeChecks(ticket, teamspace, { adding: true, member: "teamspace" })
+				: [];
 		return {
 			checks: [
 				check,
 				...(teamspace === undefined ? [] : [{ target: teamspace, actions: [] }]),
-				...(moves
-					? [
-							{
-								target: homedIn(ticket, teamspace.facts),
-								actions: [actionOf("command_ticket", "create")],
-							},
-						]
-					: []),
+				...leaving,
+				...entering,
 			],
 			data,
 			response: { kind: "item", type: "command_ticket" },
@@ -1536,51 +1655,97 @@ const createTodoRule = make(
 
 /**
  * `POST /command/releases/{gid}/tickets/add` and `…/remove`: the release is
- * updated, and so are the `releases` of each ticket; a ticket added to the
- * release must also be creatable there, as a task added to a project must.
+ * updated, and each ticket goes into it or out of it ({@link homeChecks});
+ * a ticket added links the release to its teamspace if it is not yet
+ * ({@link sideLinks}).
  */
 function releaseTicketsRule(adding: boolean): OperationRule {
 	return make({ resource: "command_release", verb: "update", scope: "path" }, async (ctx) => {
 		const [release, tickets] = await both(
 			ctx.anchor("command_release", pathGid(ctx)),
-			Promise.all(ctx.bodyGids("tickets").map((gid) => ctx.anchor("command_ticket", gid))),
+			inOrder(ctx.bodyGids("tickets").map((gid) => ctx.anchor("command_ticket", gid))),
 		);
-		const fields = { resource: "command_ticket", keys: ["releases"] } as const;
-		const changed = tickets.flatMap((ticket): Check[] => {
-			const there = membershipsOf(ticket.object ?? {}).some((home) => home.project === release.gid);
-			return [
-				{ target: ticket, actions: [actionOf("command_ticket", "update")], fields },
-				...(adding && !there
-					? [
-							{
-								target: homedIn(ticket, release.facts),
-								actions: [actionOf("command_ticket", "create")],
-							},
-						]
-					: []),
-			];
-		});
+		const homes = tickets.flatMap((ticket) =>
+			homeChecks(ticket, release, { adding, member: "releases" }),
+		);
+		const teamspaces = adding
+			? await inOrder(tickets.map((ticket) => teamspaceOf(ctx, ticket.gid)))
+			: [];
+		const links = await sideLinks(
+			ctx,
+			teamspaces
+				.filter((teamspace) => teamspace !== undefined)
+				.map((teamspace) => ({ release: release.gid, teamspace })),
+		);
 		return {
-			checks: [{ target: release, actions: [actionOf("command_release", "update")] }, ...changed],
+			checks: [
+				{ target: release, actions: [actionOf("command_release", "update")] },
+				...homes,
+				...links,
+			],
 			response: responseOf("item", "command_release", judgedOn(release, true)),
 		};
 	});
 }
 
+/** `POST /command/releases/{gid}/teamspaces/add`: the release and each teamspace are updated. */
+const linkTeamspacesRule = actOn({
+	on: "command_release",
+	verb: "update",
+	also: [LINKED_TEAMSPACES],
+	response: "item",
+	shaping: "checked",
+});
+
 /**
- * `POST /command/releases/{gid}/teamspaces/add` and `…/remove`: the release
- * and each teamspace are updated, and removing one takes its tickets out of
- * the release.
+ * `POST /command/releases/{gid}/teamspaces/remove`: the release and each
+ * teamspace are updated, and the teamspaces' tickets leave the release, each
+ * as a task leaves a project; one the policy hides refuses the request with
+ * a 403 on the release, which names no hidden object.
  */
-function releaseTeamspacesRule(teamspaces: BodyRef): OperationRule {
-	return actOn({
-		on: "command_release",
-		verb: "update",
-		also: [teamspaces],
-		response: "item",
-		shaping: "checked",
-	});
-}
+const unlinkTeamspacesRule = make(
+	{ resource: "command_release", verb: "update", scope: "path" },
+	async (ctx) => {
+		const [release, teamspaces] = await both(
+			ctx.anchor("command_release", pathGid(ctx)),
+			bodyRefs(ctx, [LINKED_TEAMSPACES]),
+		);
+		const { check } = await writeCheck(ctx, release, {
+			resource: "command_release",
+			verb: "update",
+			shaping: "checked",
+		});
+		const unlinked = new Set(teamspaces.map((linked) => linked.target.gid));
+		const path = `/command/releases/${encodeURIComponent(release.gid)}/tickets`;
+		const inRelease = await ctx.loader.listed(path, ["teamspace"]);
+		const leaving = inRelease
+			.filter((ticket) => unlinked.has(gidOf(ticket.teamspace) ?? ""))
+			.map((ticket) => stringOf(ticket.gid))
+			.filter((gid) => gid !== undefined);
+		const loaded = await inOrder(leaving.map((gid) => ctx.loader.load("command_ticket", gid)));
+		const tickets = loaded.map((ticket, index): Target => {
+			if (ticket === undefined || !isVisible(ctx.policy, ticket.facts, "command_ticket")) {
+				throw forbidden(actionOf("command_ticket", "update"), "command_release", release.gid);
+			}
+			return {
+				type: "command_ticket",
+				gid: leaving[index] ?? "",
+				facts: ticket.facts,
+				object: ticket.object,
+			};
+		});
+		return {
+			checks: [
+				check,
+				...teamspaces,
+				...tickets.flatMap((ticket) =>
+					homeChecks(ticket, release, { adding: false, member: "releases" }),
+				),
+			],
+			response: responseOf("item", "command_release", judgedOn(release, true)),
+		};
+	},
+);
 
 /** `POST /command/tickets/{gid}/labels/add` and `…/remove`: the ticket's `labels` are updated. */
 const ticketLabelsRule = actOn({
@@ -1604,13 +1769,23 @@ const deleteLabelRule = make(
 
 /**
  * `POST /command/coding_agent_sessions`: the session lives on the ticket or
- * the to-do it runs on, and the coding agent, set up in the workspace of
- * that ticket or to-do, must be visible there.
+ * the to-do it runs on, which for a to-do is worked on in its ticket, so the
+ * ticket must be visible too (a to-do whose ticket is hidden answers as one
+ * that is not there); the coding agent, set up in the workspace of that
+ * ticket or to-do, must be visible there.
  */
 const createSessionRule = make(
 	{ resource: "command_coding_agent_session", verb: "create", scope: "body" },
 	async (ctx) => {
 		const target = await ctx.probe(ctx.bodyGid("target"), COMMAND_WORK);
+		if (target.type === "command_todo") {
+			const parent = gidOf(target.object?.parent);
+			const ticket =
+				parent === undefined ? undefined : await ctx.loader.named("command_ticket", parent);
+			if (ticket === undefined || !isVisible(ctx.policy, ticket.facts, "command_ticket")) {
+				throw notFound("command_ticket", target.gid);
+			}
+		}
 		const { check, data } = await writeCheck(ctx, target, {
 			resource: "command_coding_agent_session",
 			verb: "create",
@@ -1769,8 +1944,8 @@ const RULES = {
 	getCommandRelease: getOne("command_release"),
 	updateCommandRelease: updateOne("command_release"),
 	deleteCommandRelease: deleteOne("command_release"),
-	addCommandReleaseTeamspaces: releaseTeamspacesRule(LINKED_TEAMSPACES),
-	removeCommandReleaseTeamspaces: releaseTeamspacesRule(UNLINKED_TEAMSPACES),
+	addCommandReleaseTeamspaces: linkTeamspacesRule,
+	removeCommandReleaseTeamspaces: unlinkTeamspacesRule,
 	getCommandReleaseTickets: listUnder({ under: "command_release", items: "command_ticket" }),
 	addCommandReleaseTickets: releaseTicketsRule(true),
 	removeCommandReleaseTickets: releaseTicketsRule(false),

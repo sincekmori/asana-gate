@@ -62,6 +62,7 @@ async function undeclaredParamReads(): Promise<string[]> {
 	const policy = compilePolicy(parsePolicy('version: 1\nrules:\n  - allow: ["*"]\n'), ME);
 	const loader = {
 		load: (type: Resource, gid: string) => Promise.resolve(loaded(type, gid)),
+		named: (type: Resource, gid: string) => Promise.resolve(loaded(type, gid)),
 		probe: (gid: string, types: readonly Resource[]) => Promise.resolve(loaded(types[0], gid)),
 		loadRef: () => Promise.resolve(),
 		workspace: (gid: string) => loaded("workspace", gid),

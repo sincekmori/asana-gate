@@ -527,6 +527,44 @@ class FactsLoader {
 		return facts === undefined ? undefined : { type, object, facts };
 	}
 
+	/**
+	 * Loads an object a request names as one of `type`. One of Command's is
+	 * one only when the Command API reads the gid as one: the project or the
+	 * task underneath is there for any project or task, and only Command
+	 * tells a teamspace from another project or a ticket from a to-do.
+	 */
+	public async named(type: Resource, gid: string): Promise<Loaded | undefined> {
+		if (
+			UNDERLYING[type] !== undefined &&
+			(await this.fetchOnce(type, gid, ["name"])) === undefined
+		) {
+			return undefined;
+		}
+		return this.load(type, gid);
+	}
+
+	/** Members of an object of `type` as its own read answers them (Command's, for what only it tells); `undefined` when Asana reports it missing. */
+	public readFields(
+		type: Resource,
+		gid: string,
+		fields: readonly string[],
+	): Promise<AsanaObject | undefined> {
+		return this.fetchOnce(type, gid, fields);
+	}
+
+	/** Every item of the list at `path`, with `fields`, as Asana lists it; asked for once in the passage. */
+	public listed(path: string, fields: readonly string[]): Promise<AsanaObject[]> {
+		return this.once(`list:${path}?${fields.join(",")}`, async () => {
+			const items: AsanaObject[] = [];
+			for await (const item of this.client.paginate<AsanaObject>(path, {
+				opt_fields: [...fields],
+			})) {
+				items.push(item);
+			}
+			return items;
+		});
+	}
+
 	/** The gid of the user `ref` names (`me`, a gid or an email); `undefined` when it names nobody. */
 	public async userGid(ref: string): Promise<string | undefined> {
 		const { me } = this.policy;
@@ -671,21 +709,12 @@ class FactsLoader {
 	}
 
 	/**
-	 * Loads a probe candidate. A type the workspace's plan does not offer
-	 * (402) is not this object's, and neither is one of Command's that the
-	 * Command API does not read the gid as: the project or the task
-	 * underneath is there for any project or task, and only Command tells a
-	 * ticket from a to-do.
+	 * Loads a probe candidate as {@link named} does; a type the workspace's
+	 * plan does not offer (402) is not this object's.
 	 */
 	private async candidate(type: Resource, gid: string): Promise<Loaded | undefined> {
 		try {
-			if (
-				UNDERLYING[type] !== undefined &&
-				(await this.fetchOnce(type, gid, ["name"])) === undefined
-			) {
-				return undefined;
-			}
-			return await this.load(type, gid);
+			return await this.named(type, gid);
 		} catch (error) {
 			if (error instanceof AsanaApiError && error.status === 402) {
 				return undefined;

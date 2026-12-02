@@ -9,6 +9,7 @@ import {
 	readActionOf,
 	RESOURCE_VERBS,
 	type Resource,
+	underlyingAction,
 	verbOf,
 } from "../catalog/resources.ts";
 import { inScope, stateMatches } from "./state.ts";
@@ -178,9 +179,12 @@ function decideRules(rules: readonly CompiledRule[], query: BranchQuery): Branch
 	return { allowed: winners.every((rule) => rule.effect === "allow"), winners, considered };
 }
 
-/** Evaluates an action for one branch: every file in force must allow it, each by its own most specific rule. */
+/** Evaluates an action for one branch: every file in force must allow it, each by its own most specific rule, and on an object of Command's the action underneath it too. */
 function decideInBranch(query: BranchQuery): BranchDecision {
-	const decisions = rulesOf(query.policy).map((rules) => decideRules(rules, query));
+	const actions = [query.action, underlyingAction(query.action)].filter((one) => one !== undefined);
+	const decisions = actions.flatMap((action) =>
+		rulesOf(query.policy).map((rules) => decideRules(rules, { ...query, action })),
+	);
 	return {
 		allowed: decisions.every((decision) => decision.allowed),
 		winners: decisions.flatMap((decision) => decision.winners),
