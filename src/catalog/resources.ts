@@ -67,6 +67,13 @@ const RESOURCE_VERBS = {
 	time_tracking_entry: ["read", "create", "update", "delete"],
 	timesheet_approval_status: ["read", "create", "update"],
 	reaction: ["read"],
+	command_teamspace: ["read", "create", "update", "delete"],
+	command_release: ["read", "create", "update", "delete"],
+	command_ticket: ["read", "create", "update", "delete"],
+	command_todo: ["read", "create", "update", "delete"],
+	command_label: ["create", "delete"],
+	command_coding_agent: ["read"],
+	command_coding_agent_session: ["read", "create"],
 } as const satisfies Record<string, readonly string[]>;
 
 /** A resource type that policy actions can name. */
@@ -154,7 +161,9 @@ const FIELD_VERBS: Partial<Record<Resource, Readonly<Record<string, Verb>>>> = {
 /**
  * Actions that are never granted by a group (`read` / `write` / `admin`) or
  * a wildcard (`*`, `webhook:*`, `*:create`): they move data out of Asana or
- * out of asana-gate's control, so a policy must name them literally.
+ * out of asana-gate's control, so a policy must name them literally. A
+ * coding agent session hands a ticket or a to-do, and the repositories it
+ * names, to a third-party coding agent.
  */
 const EXPLICIT_ONLY_ACTIONS: ReadonlySet<Action> = new Set<Action>([
 	"webhook:create",
@@ -163,7 +172,26 @@ const EXPLICIT_ONLY_ACTIONS: ReadonlySet<Action> = new Set<Action>([
 	"organization_export:create",
 	"organization_export:read",
 	"audit_log:read",
+	"command_coding_agent_session:create",
 ]);
+
+/**
+ * Resources whose objects are objects of another resource underneath, which
+ * places them: Command's teamspaces and releases are projects, its tickets
+ * tasks, and its to-dos subtasks of their ticket. The Command API answers
+ * them in shapes of their own, which carry no placement.
+ */
+const UNDERLYING: Readonly<Partial<Record<Resource, "project" | "task">>> = {
+	command_teamspace: "project",
+	command_release: "project",
+	command_ticket: "task",
+	command_todo: "task",
+};
+
+/** The resource underneath objects of `resource` ({@link UNDERLYING}), or `resource` itself. */
+function underlyingOf(resource: Resource): Resource {
+	return UNDERLYING[resource] ?? resource;
+}
 
 export {
 	actionOf,
@@ -175,6 +203,8 @@ export {
 	readActionOf,
 	RESOURCE_VERBS,
 	RESOURCES,
+	UNDERLYING,
+	underlyingOf,
 	VERB_TIERS,
 	verbOf,
 };

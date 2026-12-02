@@ -30,6 +30,8 @@ const EXPORTING = [
 	"createResourceExport",
 	"createWebhook",
 	"updateWebhook",
+	// Hands a ticket or a to-do, and the repositories it names, to a third-party coding agent.
+	"createCommandCodingAgentSession",
 ] as const;
 
 /** Data-exporting operations whose action a group or wildcard could grant. */
@@ -164,6 +166,40 @@ describe("classification", () => {
 			getUserTaskListForUser: "user_task_list:read workspace",
 			instantiateProject: "project:create path",
 			projectSaveAsTemplate: "project_template:create path",
+		});
+	});
+
+	it("classifies Command's operations by the resource of their own objects", () => {
+		expect(
+			summaries([
+				"getCommandTeamspaceTickets",
+				"createCommandTicket",
+				"updateCommandTicket",
+				"addCommandTicketLabels",
+				"createCommandTodo",
+				"addCommandReleaseTickets",
+				"addCommandReleaseTeamspaces",
+				"getCommandReleases",
+				"createCommandLabel",
+				"deleteCommandLabel",
+				"getCommandCodingAgents",
+				"createCommandCodingAgentSession",
+				"getCommandCodingAgentSession",
+			]),
+		).toStrictEqual({
+			getCommandTeamspaceTickets: "command_ticket:read filter",
+			createCommandTicket: "command_ticket:create body",
+			updateCommandTicket: "command_ticket:update path",
+			addCommandTicketLabels: "command_ticket:update path",
+			createCommandTodo: "command_todo:create path",
+			addCommandReleaseTickets: "command_release:update path",
+			addCommandReleaseTeamspaces: "command_release:update path",
+			getCommandReleases: "command_release:read filter",
+			createCommandLabel: "command_label:create body",
+			deleteCommandLabel: "command_label:delete query",
+			getCommandCodingAgents: "command_coding_agent:read filter",
+			createCommandCodingAgentSession: "command_coding_agent_session:create body",
+			getCommandCodingAgentSession: "command_coding_agent_session:read path",
 		});
 	});
 

@@ -607,6 +607,34 @@ async function createdTaskFacts(
 	return { branches, ...cross };
 }
 
+/**
+ * A task about to be created where `placement` says, as an object of `type`
+ * (a task, or an object of Command's that is one underneath): the request's
+ * body shaped by the constraints on `type`, and the new object as a target.
+ */
+async function newTask(
+	ctx: PlanContext,
+	type: Resource,
+	placement: NewTaskPlacement,
+): Promise<{ target: Target; data: Record<string, unknown> }> {
+	const preliminary = await createdTaskFacts(ctx, placement, ctx.body);
+	const data = await ctx.shape(preliminary, { resource: type, verb: "create" });
+	// The shaped body may carry other tags, assignee or custom field values.
+	const facts = {
+		...preliminary,
+		...(await crossFactsOf(ctx, data)),
+		state: createdTaskState(ctx, data, placement.parent),
+	};
+	// The new task has no gid yet; its name tells a person what is being created.
+	const target: Target = {
+		type,
+		gid: "(new)",
+		facts,
+		...(typeof data.name === "string" && { object: { name: data.name } }),
+	};
+	return { target, data };
+}
+
 /** `POST /tasks` (the parent, if any, in the body) and `POST /tasks/{gid}/subtasks` (in the path). */
 function createTaskRule(scope: "body" | "path"): OperationRule {
 	return make({ resource: "task", verb: "create", scope }, async (ctx) => {
@@ -620,21 +648,7 @@ function createTaskRule(scope: "body" | "path"): OperationRule {
 				})),
 			),
 		);
-		const preliminary = await createdTaskFacts(ctx, { parent, homes }, ctx.body);
-		const data = await ctx.shape(preliminary, { resource: "task", verb: "create" });
-		// The shaped body may carry other tags, assignee or custom field values.
-		const facts = {
-			...preliminary,
-			...(await crossFactsOf(ctx, data)),
-			state: createdTaskState(ctx, data, parent),
-		};
-		// The new task has no gid yet; its name tells a person what is being created.
-		const target: Target = {
-			type: "task",
-			gid: "(new)",
-			facts,
-			...(typeof data.name === "string" && { object: { name: data.name } }),
-		};
+		const { target, data } = await newTask(ctx, "task", { parent, homes });
 		const checks: Check[] = [
 			...(parent === undefined ? [] : [{ target: parent, actions: [] }]),
 			{ target, actions: [actionOf("task", "create")] },
@@ -643,11 +657,15 @@ function createTaskRule(scope: "body" | "path"): OperationRule {
 	});
 }
 
-/** The task as it would be placed in `container` (a project or a section), optionally in `section`; it keeps its ancestors. */
+/**
+ * The task as it would be placed in `container` (a project or a section),
+ * optionally in `section`; it keeps its ancestors, and its type (a ticket of
+ * Command's is placed as its task).
+ */
 function homedIn(task: Target, container: Facts, section?: string): Target {
 	const taskChain = task.facts.branches[0]?.taskChain ?? [task.gid];
 	return {
-		type: "task",
+		type: task.type,
 		gid: task.gid,
 		facts: {
 			...task.facts,
@@ -1395,6 +1413,232 @@ function accessTarget(gid: string | undefined): Named[] {
 	return gid === undefined ? [] : [{ gid, types: ACCESS_TARGET_TYPES }];
 }
 
+// Command: a teamspace and a release are projects, a ticket is a task in its
+// teamspace and its releases, and a to-do a subtask of its ticket, so each is
+// judged where that project or task is (UNDERLYING in resources.ts).
+
+/** What a coding agent session runs on: a ticket, or one of its to-dos. */
+const COMMAND_WORK: readonly Resource[] = ["command_ticket", "command_todo"];
+
+/**
+ * The teamspaces a body links a release to or unlinks it from: each must be
+ * visible, and is updated as well, since Asana asks for access to each (and
+ * its members gain or lose the release).
+ */
+const LINKED_TEAMSPACES: BodyRef = {
+	field: "teamspaces",
+	types: ["command_teamspace"],
+	many: true,
+	actions: [actionOf("command_teamspace", "update")],
+};
+
+/**
+ * The teamspaces a body unlinks a release from, which also takes their
+ * tickets out of the release: tickets must be updatable there as well.
+ */
+const UNLINKED_TEAMSPACES: BodyRef = {
+	...LINKED_TEAMSPACES,
+	actions: [actionOf("command_teamspace", "update"), actionOf("command_ticket", "update")],
+};
+
+/** The rule, with the objects its body names in `refs` checked after its own checks. */
+function alsoChecking(rule: OperationRule, refs: readonly BodyRef[]): OperationRule {
+	return {
+		...rule,
+		async plan(ctx): Promise<Plan> {
+			const [plan, named] = await both(rule.plan(ctx), bodyRefs(ctx, refs));
+			return { ...plan, checks: [...plan.checks, ...named] };
+		},
+	};
+}
+
+/** A project a new ticket is homed in, named as an object of `type` (its teamspace or a release). */
+async function commandHome(
+	ctx: PlanContext,
+	type: Resource,
+	gid: string,
+): Promise<NewTaskPlacement["homes"][number]> {
+	return { membership: { project: gid, section: undefined }, project: await ctx.anchor(type, gid) };
+}
+
+/** `POST /command/tickets`: a task created in its teamspace and its releases, as a task is in its projects. */
+const createTicketRule = make(
+	{ resource: "command_ticket", verb: "create", scope: "body" },
+	async (ctx) => {
+		const teamspace = ctx.bodyGid("teamspace");
+		const homes = await Promise.all([
+			...(teamspace === undefined ? [] : [commandHome(ctx, "command_teamspace", teamspace)]),
+			...ctx.bodyGids("releases").map((gid) => commandHome(ctx, "command_release", gid)),
+		]);
+		const { target, data } = await newTask(ctx, "command_ticket", { parent: undefined, homes });
+		return {
+			checks: [{ target, actions: [actionOf("command_ticket", "create")] }],
+			data,
+			response: { kind: "item", type: "command_ticket" },
+		};
+	},
+);
+
+/**
+ * `PUT /command/tickets/{gid}`: an update whose body names another teamspace
+ * moves the ticket there, which needs `create` there (and the teamspace must
+ * be visible), as adding a task to a project does.
+ */
+const updateTicketRule = make(
+	{ resource: "command_ticket", verb: "update", scope: "path" },
+	async (ctx) => {
+		const [ticket, teamspace] = await both(
+			ctx.anchor("command_ticket", pathGid(ctx)),
+			anchorIfGiven(ctx, "command_teamspace", ctx.bodyGid("teamspace")),
+		);
+		const { check, data } = await writeCheck(ctx, ticket, {
+			resource: "command_ticket",
+			verb: "update",
+		});
+		const moves =
+			teamspace !== undefined &&
+			!membershipsOf(ticket.object ?? {}).some((home) => home.project === teamspace.gid);
+		return {
+			checks: [
+				check,
+				...(teamspace === undefined ? [] : [{ target: teamspace, actions: [] }]),
+				...(moves
+					? [
+							{
+								target: homedIn(ticket, teamspace.facts),
+								actions: [actionOf("command_ticket", "create")],
+							},
+						]
+					: []),
+			],
+			data,
+			response: { kind: "item", type: "command_ticket" },
+		};
+	},
+);
+
+/** `POST /command/tickets/{gid}/todos`: a subtask created under its ticket, as `POST /tasks/{gid}/subtasks` creates one. */
+const createTodoRule = make(
+	{ resource: "command_todo", verb: "create", scope: "path" },
+	async (ctx) => {
+		const ticket = await ctx.anchor("command_ticket", pathGid(ctx));
+		const { target, data } = await newTask(ctx, "command_todo", { parent: ticket, homes: [] });
+		return {
+			checks: [
+				{ target: ticket, actions: [] },
+				{ target, actions: [actionOf("command_todo", "create")] },
+			],
+			data,
+			response: { kind: "item", type: "command_todo" },
+		};
+	},
+);
+
+/**
+ * `POST /command/releases/{gid}/tickets/add` and `…/remove`: the release is
+ * updated, and so are the `releases` of each ticket; a ticket added to the
+ * release must also be creatable there, as a task added to a project must.
+ */
+function releaseTicketsRule(adding: boolean): OperationRule {
+	return make({ resource: "command_release", verb: "update", scope: "path" }, async (ctx) => {
+		const [release, tickets] = await both(
+			ctx.anchor("command_release", pathGid(ctx)),
+			Promise.all(ctx.bodyGids("tickets").map((gid) => ctx.anchor("command_ticket", gid))),
+		);
+		const fields = { resource: "command_ticket", keys: ["releases"] } as const;
+		const changed = tickets.flatMap((ticket): Check[] => {
+			const there = membershipsOf(ticket.object ?? {}).some((home) => home.project === release.gid);
+			return [
+				{ target: ticket, actions: [actionOf("command_ticket", "update")], fields },
+				...(adding && !there
+					? [
+							{
+								target: homedIn(ticket, release.facts),
+								actions: [actionOf("command_ticket", "create")],
+							},
+						]
+					: []),
+			];
+		});
+		return {
+			checks: [{ target: release, actions: [actionOf("command_release", "update")] }, ...changed],
+			response: responseOf("item", "command_release", judgedOn(release, true)),
+		};
+	});
+}
+
+/**
+ * `POST /command/releases/{gid}/teamspaces/add` and `…/remove`: the release
+ * and each teamspace are updated, and removing one takes its tickets out of
+ * the release.
+ */
+function releaseTeamspacesRule(teamspaces: BodyRef): OperationRule {
+	return actOn({
+		on: "command_release",
+		verb: "update",
+		also: [teamspaces],
+		response: "item",
+		shaping: "checked",
+	});
+}
+
+/** `POST /command/tickets/{gid}/labels/add` and `…/remove`: the ticket's `labels` are updated. */
+const ticketLabelsRule = actOn({
+	on: "command_ticket",
+	verb: "update",
+	response: "item",
+	shaping: "checked",
+});
+
+/** `DELETE /command/labels/{gid}`: a label is one of a teamspace's labels, the teamspace the query names. */
+const deleteLabelRule = make(
+	{ resource: "command_label", verb: "delete", scope: "query" },
+	async (ctx) => {
+		const teamspace = await ctx.anchor("command_teamspace", ctx.query.teamspace);
+		return {
+			checks: [{ target: teamspace, actions: [actionOf("command_label", "delete")] }],
+			response: RAW,
+		};
+	},
+);
+
+/**
+ * `POST /command/coding_agent_sessions`: the session lives on the ticket or
+ * the to-do it runs on, and the coding agent, set up in the workspace of
+ * that ticket or to-do, must be visible there.
+ */
+const createSessionRule = make(
+	{ resource: "command_coding_agent_session", verb: "create", scope: "body" },
+	async (ctx) => {
+		const target = await ctx.probe(ctx.bodyGid("target"), COMMAND_WORK);
+		const { check, data } = await writeCheck(ctx, target, {
+			resource: "command_coding_agent_session",
+			verb: "create",
+		});
+		const agent = ctx.bodyGid("coding_agent");
+		const facts = workspaceLevel(target.facts);
+		return {
+			checks: [
+				check,
+				...(agent === undefined
+					? []
+					: [
+							{ target: { type: "command_coding_agent", gid: agent, facts } as const, actions: [] },
+						]),
+			],
+			...(data && { data }),
+			response: responseOf("item", "command_coding_agent_session", judgedOn(target, true)),
+		};
+	},
+);
+
+/** The releases a list of tickets is filtered by (`releases`): each must be visible, like any object a request names. */
+function releasesNamed(ctx: PlanContext): Named[] {
+	return splitList(ctx.query.releases ?? "")
+		.filter((gid) => isGid(gid))
+		.map((gid) => ({ gid, types: ["command_release"] }));
+}
+
 /** A subset of the object operations (naming another is a type error). */
 type ObjectOperations<Ids extends ObjectOperationId> = Ids;
 
@@ -1496,6 +1740,69 @@ const RULES = {
 		field: "parent",
 		types: ["project", "portfolio"],
 	}),
+	// Command coding agent sessions
+	createCommandCodingAgentSession: createSessionRule,
+	getCommandCodingAgentSession: getOne("command_coding_agent_session"),
+	getCommandCodingAgents: onWorkspace("command_coding_agent", "read", {
+		query: "workspace",
+		response: "list",
+		scope: "filter",
+	}),
+	// Command labels
+	createCommandLabel: onBody({
+		resource: "command_label",
+		verb: "create",
+		field: "teamspace",
+		types: ["command_teamspace"],
+		response: "item",
+		shared: true,
+	}),
+	deleteCommandLabel: deleteLabelRule,
+	// Command releases
+	getCommandReleases: listBy("command_release", [
+		{ query: "teamspace", types: ["command_teamspace"] },
+	]),
+	createCommandRelease: alsoChecking(
+		onWorkspace("command_release", "create", { body: "workspace", response: "item" }),
+		[LINKED_TEAMSPACES],
+	),
+	getCommandRelease: getOne("command_release"),
+	updateCommandRelease: updateOne("command_release"),
+	deleteCommandRelease: deleteOne("command_release"),
+	addCommandReleaseTeamspaces: releaseTeamspacesRule(LINKED_TEAMSPACES),
+	removeCommandReleaseTeamspaces: releaseTeamspacesRule(UNLINKED_TEAMSPACES),
+	getCommandReleaseTickets: listUnder({ under: "command_release", items: "command_ticket" }),
+	addCommandReleaseTickets: releaseTicketsRule(true),
+	removeCommandReleaseTickets: releaseTicketsRule(false),
+	// Command teamspaces
+	getCommandTeamspaces: onWorkspace("command_teamspace", "read", {
+		query: "workspace",
+		response: "list",
+		scope: "filter",
+	}),
+	createCommandTeamspace: onWorkspace("command_teamspace", "create", {
+		body: "workspace",
+		response: "item",
+	}),
+	getCommandTeamspace: getOne("command_teamspace"),
+	updateCommandTeamspace: updateOne("command_teamspace"),
+	deleteCommandTeamspace: deleteOne("command_teamspace"),
+	getCommandTeamspaceTickets: naming(
+		listUnder({ under: "command_teamspace", items: "command_ticket" }),
+		releasesNamed,
+	),
+	// Command tickets
+	createCommandTicket: createTicketRule,
+	getCommandTicket: getOne("command_ticket"),
+	updateCommandTicket: updateTicketRule,
+	deleteCommandTicket: deleteOne("command_ticket"),
+	addCommandTicketLabels: ticketLabelsRule,
+	removeCommandTicketLabels: ticketLabelsRule,
+	// Command to-dos
+	createCommandTodo: createTodoRule,
+	getCommandTodo: getOne("command_todo"),
+	updateCommandTodo: updateOne("command_todo"),
+	deleteCommandTodo: deleteOne("command_todo"),
 	// Custom field settings
 	getCustomFieldSettingsForGoal: listUnder({
 		under: "goal",

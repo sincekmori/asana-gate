@@ -5,7 +5,7 @@ import type { AsanaClient } from "../asana/client.ts";
 import { AsanaApiError, isAbsent } from "../asana/errors.ts";
 import { READ_OPERATIONS } from "../catalog/object-operations.ts";
 import { type OperationId, OPERATIONS } from "../catalog/operations.gen.ts";
-import { RESOURCES, type Resource } from "../catalog/resources.ts";
+import { RESOURCES, type Resource, UNDERLYING, underlyingOf } from "../catalog/resources.ts";
 import { RESPONSE_SCHEMAS } from "../catalog/schemas.gen.ts";
 import { type Logger, silentLogger } from "../log.ts";
 import {
@@ -159,6 +159,7 @@ const CONTAINER_MEMBERS: Partial<
 	team_membership: { members: ["team"], types: ["team"] },
 	// A project membership names its project `parent` when compact and `project` when full (verified live).
 	project_membership: { members: ["parent", "project"], types: ["project"] },
+	command_coding_agent_session: { members: ["target"], types: ["command_ticket", "command_todo"] },
 };
 
 /**
@@ -257,13 +258,13 @@ const PLACED: ReadonlySet<Resource> = new Set([
 ]);
 
 /**
- * Whether objects of `type` have a place, their own or that of the object
- * they live inside, where a policy may hide them or redact their members
- * while it shows what names them. Every other object lives at workspace
- * level.
+ * Whether objects of `type` have a place, their own, that of the object
+ * underneath ({@link UNDERLYING}) or that of the object they live inside,
+ * where a policy may hide them or redact their members while it shows what
+ * names them. Every other object lives at workspace level.
  */
 function hasPlace(type: Resource): boolean {
-	return PLACED.has(type) || Object.hasOwn(CONTAINER_MEMBERS, type);
+	return PLACED.has(underlyingOf(type)) || Object.hasOwn(CONTAINER_MEMBERS, type);
 }
 
 /** The members of a custom field's definition that tell a `reference` field and the types it takes. */
@@ -508,6 +509,12 @@ class FactsLoader {
 		if (type === "workspace") {
 			return this.workspace(gid);
 		}
+		const underlying = UNDERLYING[type];
+		if (underlying !== undefined) {
+			// The object underneath is where it is: a ticket is the task, a teamspace the project.
+			const loaded = await this.load(underlying, gid);
+			return loaded === undefined ? undefined : { ...loaded, type };
+		}
 		if (objectPath(type) === undefined) {
 			// No GET-by-gid exists for this type, so Asana tells no workspace it is in.
 			return { type, object: { gid }, facts: this.atWorkspaceLevel() };
@@ -564,8 +571,9 @@ class FactsLoader {
 		const sent = widened === undefined ? undefined : checkable(fieldsOf(widened.sent));
 		// Reads of one object with the same fields (a batch naming it twice) share one request.
 		const read = this.fetchOnce(type, gid, sent);
-		if (!complete) {
-			// The response cannot carry what the facts need: they are loaded alongside.
+		if (!complete || UNDERLYING[type] !== undefined) {
+			// The response cannot carry what the facts need, or answers an object whose placement
+			// is that of the one underneath: they are loaded alongside.
 			return this.besides(type, gid, read);
 		}
 		const object = await read;
@@ -646,11 +654,11 @@ class FactsLoader {
 		if (first === undefined) {
 			return undefined;
 		}
-		const loaded = await this.loadOrUnpaid(first, gid);
+		const loaded = await this.candidate(first, gid);
 		if (loaded !== undefined) {
 			return loaded;
 		}
-		const settled = await Promise.allSettled(rest.map((type) => this.loadOrUnpaid(type, gid)));
+		const settled = await Promise.allSettled(rest.map((type) => this.candidate(type, gid)));
 		for (const result of settled) {
 			if (result.status === "rejected") {
 				throw result.reason;
@@ -662,9 +670,21 @@ class FactsLoader {
 		return undefined;
 	}
 
-	/** Loads a probe candidate; a type the workspace's plan does not offer (402) is not this object's. */
-	private async loadOrUnpaid(type: Resource, gid: string): Promise<Loaded | undefined> {
+	/**
+	 * Loads a probe candidate. A type the workspace's plan does not offer
+	 * (402) is not this object's, and neither is one of Command's that the
+	 * Command API does not read the gid as: the project or the task
+	 * underneath is there for any project or task, and only Command tells a
+	 * ticket from a to-do.
+	 */
+	private async candidate(type: Resource, gid: string): Promise<Loaded | undefined> {
 		try {
+			if (
+				UNDERLYING[type] !== undefined &&
+				(await this.fetchOnce(type, gid, ["name"])) === undefined
+			) {
+				return undefined;
+			}
 			return await this.load(type, gid);
 		} catch (error) {
 			if (error instanceof AsanaApiError && error.status === 402) {
@@ -734,14 +754,16 @@ class FactsLoader {
 		if (gid === undefined) {
 			return undefined;
 		}
-		if (type === "team") {
+		// A teamspace or a release is placed as the project it is.
+		const kind = underlyingOf(type);
+		if (kind === "team") {
 			const teams = facts.branches.filter((branch) => branch.team === gid);
 			return teams.length === 0 ? undefined : workspaceLevel({ branches: teams }, { team: gid });
 		}
 		const name = stringOf(ref.name);
 		const branch =
-			type === "project" || type === "section"
-				? facts.branches.find((candidate) => candidate[type] === gid)
+			kind === "project" || kind === "section"
+				? facts.branches.find((candidate) => candidate[kind] === gid)
 				: undefined;
 		if (branch?.project === undefined || (name === undefined && this.needs.name)) {
 			return undefined;
@@ -751,7 +773,7 @@ class FactsLoader {
 			...(branch.team !== undefined && { team: branch.team }),
 			portfolios: branch.portfolios,
 			project: branch.project,
-			...(type === "section" && { section: gid }),
+			...(kind === "section" && { section: gid }),
 			taskChain: [],
 			unhomed: false,
 		};
@@ -770,6 +792,10 @@ class FactsLoader {
 		within?: Facts,
 	): Promise<Facts | undefined> {
 		this.share(type, object);
+		if (UNDERLYING[type] !== undefined) {
+			// Command's shape of the object carries no placement: the object underneath is loaded.
+			return this.underlyingFacts(type, object);
+		}
 		switch (type) {
 			case "task": {
 				return this.taskFacts(object);
@@ -807,6 +833,13 @@ class FactsLoader {
 				return this.derivedFacts(type, object, within);
 			}
 		}
+	}
+
+	/** Facts of an object of Command's, those of the project or the task underneath ({@link load}). */
+	private async underlyingFacts(type: Resource, object: AsanaObject): Promise<Facts | undefined> {
+		const gid = stringOf(object.gid);
+		const loaded = gid === undefined ? undefined : await this.load(type, gid);
+		return loaded?.facts;
 	}
 
 	/** Facts of objects that live inside another object (stories, webhooks, memberships, …) or at workspace level. */

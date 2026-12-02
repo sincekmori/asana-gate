@@ -54,16 +54,19 @@ const TYPE_ALIASES: Readonly<Record<string, Resource>> = {
 /**
  * Maps Asana `resource_type` values to the policy resources the gate can judge
  * from a gid alone: those Asana reads by gid (the loader places them), access
- * requests (workspace-level, like their operations) and the aliases. Other
- * values map to nothing: a mixed list drops such an item and a reference to
- * one is probed among the types its member may name, so an object that lives
- * inside one it does not name (a custom field setting, a reaction) is never
- * taken for a workspace-level object; values the policy does not model
- * (`enum_option`) map to nothing either.
+ * requests, Command's labels and coding agents (workspace-level, like their
+ * operations) and the aliases. Other values map to nothing: a mixed list
+ * drops such an item and a reference to one is probed among the types its
+ * member may name, so an object that lives inside one it does not name (a
+ * custom field setting, a reaction) is never taken for a workspace-level
+ * object; values the policy does not model (`enum_option`, Command's
+ * `command_work_stage` and `command_code_change`) map to nothing either.
  */
 const RESOURCE_TYPE_MAP: Readonly<Record<string, Resource>> = {
 	...Object.fromEntries((Object.keys(READ_OPERATIONS) as Resource[]).map((type) => [type, type])),
 	access_request: "access_request",
+	command_label: "command_label",
+	command_coding_agent: "command_coding_agent",
 	...TYPE_ALIASES,
 };
 
