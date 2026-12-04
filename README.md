@@ -580,6 +580,7 @@ Some behaviors worth knowing:
 - `POST /projects/{gid}/removeMembers` refuses `me`, which `addMembers` takes, so `asana_remove_project_members` wants gids.
 - Removing a project's owner from its members leaves the project without an owner, and added back the user is an editor, who can neither take the ownership back nor delete the project.
 - Unknown `opt_fields` are ignored by Asana, so the fields the gate adds to requests never break them.
+- A gid sent as a JSON number rather than a string is refused with a 400 (`POST /tasks` with `projects: [1]` answers `projects: Not a valid GID type: "number".`); the gate judges such a gid by its digits all the same, so one that names a hidden object answers the 404 of one that names nothing, and one the policy shows gets Asana's 400.
 - With `opt_fields`, Asana answers the `gid` and the selected members only: a reference selected alone comes back as `{ gid, resource_type }`, and one with a selection inside it (`parent.name`) as `{ gid, name }`, without its `resource_type`.
   The gate therefore also selects `resource_type` inside every member its fields reach into, to recognize and check nested references, and cuts every object back to the caller's fields before answering.
   In a list or in the answer to a write, a member the caller selects alone and the gate reads inside (`parent` in a list of tasks) keeps what the gate selected inside it, because selecting inside a member changes what Asana answers for it; a `GET` by gid reads what the gate needs beside the request instead.
