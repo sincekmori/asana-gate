@@ -210,11 +210,8 @@ interface Named {
 	readonly types: readonly Resource[];
 }
 
-/** What a custom field value could name: every text or number in it, alone or in a list, and the `gid` of an object. */
-const namedBy = (value: unknown): string[] =>
-	(Array.isArray(value) ? value : [value]).flatMap((item: unknown) =>
-		typeof item === "number" ? [String(item)] : gidsOf(item),
-	);
+/** What a custom field value could name: every text or number in it, alone or in a list, and the `gid` of an object ({@link gidsOf}). */
+const namedBy = (value: unknown): string[] => gidsOf(value);
 
 /**
  * The objects the `reference` custom fields of a body are set to, each with

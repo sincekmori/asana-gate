@@ -15,10 +15,19 @@ interface Ref {
 /** Any Asana object, as parsed JSON. */
 type AsanaObject = Record<string, unknown>;
 
-/** Reads a compact reference, or a bare gid string, from an object member. */
+/**
+ * Reads a compact reference, or a bare gid, from an object member. A gid a
+ * request sends as a JSON number names the object its digits spell, the
+ * digits the request carries on to Asana, so it is judged as that gid sent
+ * as a string would be: otherwise a request could name an object no check
+ * sees (Asana itself answers every gid as a string).
+ */
 function refOf(value: unknown): Ref | undefined {
 	if (typeof value === "string" && value.length > 0) {
 		return { gid: value };
+	}
+	if (typeof value === "number") {
+		return { gid: String(value) };
 	}
 	if (isObject(value) && typeof value.gid === "string") {
 		return {
