@@ -39,15 +39,19 @@ const answering = (...statuses: number[]): ReturnType<typeof vi.fn<typeof global
 describe("reading a docs page", () => {
 	it("tries again when the site limits the rate or fails, and gives up on anything else", async () => {
 		const limited = answering(429, 503, 200);
+
 		await expect(textOf("https://x/a.md", limited)).resolves.toBe("page");
 		expect(limited).toHaveBeenCalledTimes(3);
+
 		const missing = answering(404);
+
 		await expect(textOf("https://x/b.md", missing)).rejects.toThrow("HTTP 404");
 		expect(missing).toHaveBeenCalledOnce();
 	});
 
 	it("stops after a bounded number of tries", async () => {
 		const always = answering(429);
+
 		await expect(textOf("https://x/c.md", always)).rejects.toThrow("HTTP 429");
 		expect(always).toHaveBeenCalledTimes(6);
 	});
@@ -83,6 +87,7 @@ describe("docs updates", () => {
 			],
 			since,
 		);
+
 		expect(text).toBe(
 			[
 				"Pages of developers.asana.com updated since 2026-11-01T00:00:00.000Z:",

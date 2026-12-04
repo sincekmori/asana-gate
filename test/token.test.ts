@@ -63,14 +63,19 @@ describe("private files", () => {
 			const file = join(dir, "token");
 			await privateFile(file, "a\n");
 			const created = await Promise.all([modeOf(file), modeOf(dir)]);
+
 			expect(created).toStrictEqual([0o600, 0o700]);
+
 			await chmod(file, 0o644);
 			await privateFile(file, "b\n");
+
 			await expect(modeOf(file)).resolves.toBe(0o600);
+
 			const link = join(root, "link");
 			await symlink(file, link);
 			await privateFile(link, "c\n");
 			const linked = await lstat(link);
+
 			expect(linked.isSymbolicLink()).toBe(true);
 			await expect(readFile(file, "utf8")).resolves.toBe("c\n");
 			await expect(readdir(dir)).resolves.toStrictEqual(["token"]);
@@ -85,6 +90,7 @@ describe("token files", () => {
 		await writeFile(join(home, "token"), "home-token\n");
 		await writeFile(projectFile, "project-token\n");
 		const loaded = await load(project, home);
+
 		expect(tokenPlaces(loaded).map((place) => place.file)).toStrictEqual([
 			projectFile,
 			join(home, "token"),
@@ -100,13 +106,18 @@ describe("token files", () => {
 		const { home, project } = await scaffold();
 		await writeFile(join(home, "token"), "home-token\n");
 		const loaded = await load(project, home);
+
 		await expect(tokenOf(loaded)).resolves.toMatchObject({
 			token: "home-token",
 			source: join(home, "token"),
 		});
+
 		await writeFile(join(home, "token"), "\n");
+
 		await expect(tokenOf(loaded)).rejects.toThrow(/is empty/u);
+
 		await rm(join(home, "token"));
+
 		await expect(tokenOf(loaded)).rejects.toThrow(/asana-gate token set/u);
 	});
 
@@ -119,6 +130,7 @@ describe("token files", () => {
 		await mkdir(join(project, ".asana-gate", "secrets"), { recursive: true });
 		await writeFile(join(project, ".asana-gate", "secrets", "asana"), "from-file");
 		const loaded = await load(project, home);
+
 		await expect(tokenOf(loaded)).resolves.toMatchObject({
 			token: "from-file",
 			file: join(project, ".asana-gate", "secrets", "asana"),
@@ -129,11 +141,14 @@ describe("token files", () => {
 		const { home, project } = await scaffold();
 		const file = join(project, ".asana-gate", "token");
 		await writeFile(file, "first-line\r\nsecond-line\n");
+
 		await expect(tokenOf(await load(project, home))).resolves.toMatchObject({
 			token: "first-line",
 		});
+
 		await writeFile(file, "sec\u0007ret\n");
 		const refused = tokenOf(await load(project, home));
+
 		await expect(refused).rejects.toThrow(`${file}: the token contains a control character`);
 		await expect(refused).rejects.not.toThrow(/sec.ret/u);
 	});
@@ -143,13 +158,16 @@ describe("token files", () => {
 		await writeFile(join(project, ".asana-gate", "settings.yaml"), "token: { file: asana-pat }\n");
 		const loaded = await load(project, home);
 		const file = join(project, ".asana-gate", "asana-pat");
+
 		expect(tokenPlaces(loaded)[0]).toMatchObject({ file });
+
 		// One after another: both add a line to the same .gitignore.
 		const named = await ignoreByGit(loaded, file);
 		const nested = await ignoreByGit(loaded, join(project, ".asana-gate", "secrets", "asana"));
 		const elsewhere = await Promise.all(
 			[join(project, "asana-token"), join(home, "token")].map((path) => ignoreByGit(loaded, path)),
 		);
+
 		expect([named, nested, ...elsewhere]).toStrictEqual([true, true, false, false]);
 		await expect(readFile(join(project, ".asana-gate", ".gitignore"), "utf8")).resolves.toBe(
 			"asana-pat\nsecrets/asana\n",
@@ -161,6 +179,7 @@ describe("token files", () => {
 		const file = join(project, ".asana-gate", ".gitignore");
 		await writeFile(file, "token\r\nlogs\r\n");
 		await ensureLine(file, "token");
+
 		await expect(readFile(file, "utf8")).resolves.toBe("token\r\nlogs\r\n");
 	});
 

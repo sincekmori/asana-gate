@@ -63,11 +63,14 @@ describe("objects made from a copy or a template", () => {
 			path,
 			body: { name: "Q4 plan", privacy_setting: "public_to_workspace" },
 		});
+
 		expect(refused.status).toBe(400);
 		expect(message(refused.body)).toContain('name must start with "[AI] "');
 		expect(message(refused.body)).toContain("privacy_setting must be one of private");
+
 		// `notes` is the template's to bring, so its requirement does not hold the request back.
 		const body = { name: "[AI] Q4 plan", privacy_setting: "private", is_strict: false };
+
 		await expect(gate.authorize({ method: "POST", path, body })).resolves.toMatchObject({
 			plan: { data: body },
 		});
@@ -76,6 +79,7 @@ describe("objects made from a copy or a template", () => {
 
 	it("shape the name a duplicate or a task from a template is given, not what its source brings", async () => {
 		const { gate } = setup();
+
 		// `due_on` comes with the copy, so the requirement on it does not hold the request back.
 		await expect(
 			gate.authorize({
@@ -91,11 +95,13 @@ describe("objects made from a copy or a template", () => {
 				body: { name: "crash on save" },
 			}),
 		).resolves.toMatchObject({ plan: { data: { name: "[AI] crash on save" } } });
+
 		const copies = await Promise.all(
 			["/projects/21/duplicate", "/portfolios/81/duplicate"].map((path) =>
 				gate.execute({ method: "POST", path, body: { name: "copy" } }),
 			),
 		);
+
 		expect(copies.map((copy) => copy.status)).toStrictEqual([400, 400]);
 		expect(copies.map((copy) => message(copy.body))).toStrictEqual([
 			'asana-gate: the project does not satisfy the policy: name must start with "[AI] "',

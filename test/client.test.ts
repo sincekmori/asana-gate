@@ -43,8 +43,11 @@ describe("asana client", () => {
 			query: { opt_fields: ["a", "b"] },
 			data: { name: "x" },
 		});
+
 		expect(response.data).toStrictEqual({ gid: "1" });
+
 		const [url, init] = fetch.mock.calls[0] as [URL, RequestInit];
+
 		expect(url.href).toBe("https://app.asana.com/api/1.0/tasks/1?opt_fields=a%2Cb");
 		expect((init.headers as Record<string, string>).authorization).toBe("Bearer secret");
 		expect(init.body).toBe('{"data":{"name":"x"}}');
@@ -63,10 +66,13 @@ describe("asana client", () => {
 		await client.request({ method: "GET", path: "/agents/1" });
 		const [, init] = fetch.mock.calls[0] as [URL, RequestInit];
 		const headers = init.headers as Record<string, string>;
+
 		expect(headers["asana-enable"]).toBe("ai_teammate_actors,other_change");
 		expect(headers["asana-disable"]).toBe("a_third_change");
+
 		await new AsanaClient({ token: "secret", fetch }).request({ method: "GET", path: "/agents/1" });
 		const [, bare] = fetch.mock.calls[1] as [URL, RequestInit];
+
 		expect(Object.keys(bare.headers as Record<string, string>)).not.toContain("asana-enable");
 	});
 
@@ -82,6 +88,7 @@ describe("asana client", () => {
 			const client = new AsanaClient({ token: "t", fetch, maxRetries: 1 });
 			const pending = client.get("/tasks", { project: "1" });
 			await vi.advanceTimersByTimeAsync(2000);
+
 			await expect(pending).resolves.toStrictEqual([]);
 			expect(fetch).toHaveBeenCalledTimes(2);
 
@@ -91,6 +98,7 @@ describe("asana client", () => {
 					json(429, { errors: [{ message: "Rate Limit Enforced" }] }, { "retry-after": "1" }),
 				);
 			const strict = new AsanaClient({ token: "t", fetch: exhausted, maxRetries: 0 });
+
 			await expect(strict.get("/tasks")).rejects.toBeInstanceOf(AsanaApiError);
 			expect(exhausted).toHaveBeenCalledOnce();
 		} finally {
@@ -109,10 +117,15 @@ describe("asana client", () => {
 			const client = new AsanaClient({ token: "t", fetch, maxRetries: 2, maxRetryAfterSeconds: 9 });
 			const pending = client.get("/tasks/1");
 			await vi.advanceTimersByTimeAsync(4999);
+
 			expect(fetch).toHaveBeenCalledOnce();
+
 			await vi.advanceTimersByTimeAsync(1);
+
 			expect(fetch).toHaveBeenCalledTimes(2);
+
 			await vi.advanceTimersByTimeAsync(9000);
+
 			await expect(pending).resolves.toStrictEqual({ gid: "1" });
 		} finally {
 			vi.useRealTimers();
@@ -129,10 +142,13 @@ describe("asana client", () => {
 				.mockResolvedValueOnce(json(201, { data: { gid: "2" } }));
 			const client = new AsanaClient({ token: "t", fetch });
 			const create = { method: "POST", path: "/tasks", data: { name: "x" } } as const;
+
 			await expect(client.request(create)).rejects.toMatchObject({ status: 503 });
 			expect(fetch).toHaveBeenCalledOnce();
+
 			const retried = client.request(create);
 			await vi.advanceTimersByTimeAsync(1000);
+
 			await expect(retried).resolves.toMatchObject({ status: 201 });
 			expect(fetch).toHaveBeenCalledTimes(3);
 		} finally {
@@ -150,8 +166,11 @@ describe("asana client", () => {
 			const client = new AsanaClient({ token: "t", fetch, maxRetries: 1 });
 			const pending = client.get("/tasks", { project: "1" });
 			await vi.advanceTimersByTimeAsync(999);
+
 			expect(fetch).toHaveBeenCalledOnce();
+
 			await vi.advanceTimersByTimeAsync(1);
+
 			await expect(pending).resolves.toStrictEqual([]);
 		} finally {
 			vi.useRealTimers();
@@ -164,6 +183,7 @@ describe("asana client", () => {
 			.mockResolvedValue(json(412, { errors: [{ message: "Sync token invalid" }], sync: "abc" }));
 		const client = new AsanaClient({ token: "t", fetch, maxRetries: 0 });
 		const error = await client.get("/events", { resource: "1" }).catch((error_: unknown) => error_);
+
 		expect(error).toBeInstanceOf(AsanaApiError);
 		expect((error as AsanaApiError).status).toBe(412);
 		expect((error as AsanaApiError).toBody()).toStrictEqual({
@@ -184,6 +204,7 @@ describe("asana client", () => {
 		for await (const item of client.paginate<{ gid: string }>("/tags", { workspace: "1" })) {
 			gids.push(item.gid);
 		}
+
 		expect(gids).toStrictEqual(["1", "2"]);
 		expect(requestedUrl(fetch, 1).searchParams.get("offset")).toBe("o2");
 		expect(requestedUrl(fetch, 1).searchParams.get("limit")).toBe("100");
@@ -197,6 +218,7 @@ describe("asana client", () => {
 		for await (const _ of client.paginate("/tags", { workspace: "1" }, { limit: 1 })) {
 			count += 1;
 		}
+
 		expect(count).toBe(pages);
 		expect(requestedUrl(fetch, pages - 1).searchParams.get("limit")).toBe("1");
 	});
@@ -223,6 +245,7 @@ describe("asana client", () => {
 			path: "/batch",
 			data: { actions },
 		});
+
 		expect(fetch).toHaveBeenCalledTimes(3);
 		expect(response.data.map((result) => result.body.data.name)).toStrictEqual(
 			actions.map((action) => action.data.name),
@@ -243,6 +266,7 @@ describe("asana client", () => {
 			data: { actions },
 		});
 		const statuses = response.data.map((result) => result.status_code);
+
 		expect(statuses).toHaveLength(23);
 		expect(statuses.slice(0, 10).every((status) => status === 201)).toBe(true);
 		expect(statuses.slice(10, 20).every((status) => status === 500)).toBe(true);

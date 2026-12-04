@@ -46,9 +46,12 @@ describe("mcp over stdio", () => {
 		const exited = once(child, "exit");
 		child.stdin.write(`${JSON.stringify(INITIALIZE)}\n`);
 		const [reply] = (await once(createInterface({ input: child.stdout }), "line")) as [string];
+
 		expect(JSON.parse(reply)).toMatchObject({ id: 1, result: {} });
+
 		child.stdin.end();
 		const [code] = (await exited) as [number | null];
+
 		expect({ code, stderr }).toMatchObject({ code: 0 });
 	});
 });

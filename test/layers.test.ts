@@ -100,6 +100,7 @@ describe("policy files bound each other", () => {
 	it("allows what every file allows: the narrower read wins whichever file holds it", () => {
 		const first = compilePolicies([source(ALL_READ, "project"), source(TASK_READ, "user")], ME);
 		const second = compilePolicies([source(TASK_READ, "project"), source(ALL_READ, "user")], ME);
+
 		expect(readable(first)).toBe("task");
 		expect(readable(second)).toBe("task");
 		expect([...grantedActions(first)]).toStrictEqual(["task:read"]);
@@ -107,6 +108,7 @@ describe("policy files bound each other", () => {
 
 	it("allows nothing when the files allow nothing in common", () => {
 		const policy = compilePolicies([source(TEAM_READ, "project"), source(TASK_READ, "user")], ME);
+
 		expect(readable(policy)).toBe("");
 		expect(grantedActions(policy).size).toBe(0);
 		expect(policyWarnings(policy).map((finding) => finding.text)).toContain(
@@ -141,11 +143,13 @@ describe("policy files bound each other", () => {
 		const text =
 			"version: 1\nrules:\n  - where: { tag: '41' }\n    allow: [task:read, task:update]\n";
 		const policy = compilePolicies([source(text, "project")], ME);
+
 		expect([...grantedActions(policy)]).toStrictEqual(["task:update"]);
 	});
 
 	it("lets each file decide by its own most specific rule before the answers are combined", () => {
 		const policy = bounded;
+
 		expect(isAllowed(policy, taskIn("21", "31"), "task:delete")).toBe(false);
 		expect(isAllowed(policy, taskIn("21", "31"), "task:update")).toBe(false);
 		expect(isAllowed(policy, taskIn("21", "31"), "task:complete")).toBe(false);
@@ -155,6 +159,7 @@ describe("policy files bound each other", () => {
 
 	it("intersects the updatable members and adds up the constraints", () => {
 		const policy = bounded;
+
 		expect(fieldAllowlist(policy, taskIn("22"), "task")).toStrictEqual(new Set(["completed"]));
 		expect(fieldAllowlist(policy, taskIn("21"), "task")).toBeUndefined();
 		expect(confirmers(policy, taskIn("21"), "task:create")).toStrictEqual(["user rules[5]"]);
@@ -170,6 +175,7 @@ describe("policy files bound each other", () => {
 			],
 			ME,
 		);
+
 		expect(appliedTo(policy, taskIn("21"))).toContain("[managed] ");
 		expect(appliedTo(policy, taskIn("21"))).not.toContain("[user] ");
 		expect(policy.layers.map((layer) => layer.role)).toStrictEqual(["user", "project", "managed"]);
@@ -186,7 +192,9 @@ describe("policy files bound each other", () => {
 			],
 			ME,
 		);
+
 		expect(isAllowed(policy, taskIn("21"), "task:update")).toBe(true);
+
 		// A file whose only rule is about workspace 2 would allow nothing in workspace 1.
 		const silent = compilePolicies(
 			[
@@ -195,12 +203,14 @@ describe("policy files bound each other", () => {
 			],
 			ME,
 		);
+
 		expect(isAllowed(silent, taskIn("21"), "task:read")).toBe(false);
 	});
 
 	it("warns when no workspace of the token can be read, which requests starting from one need", () => {
 		const unreadable =
 			"workspace:read is allowed in none of the token's workspaces, so the requests that start from a workspace (workspace-wide lists and searches, typeahead, users) answer 404";
+
 		expect(warningsOf(TASK_READ)).toContain(unreadable);
 		expect(warningsOf(ALL_READ)).not.toContain(unreadable);
 	});

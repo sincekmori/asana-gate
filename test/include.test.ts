@@ -35,6 +35,7 @@ describe("included requests", () => {
 		const { gate } = setupGate(READ);
 		const response = await answer(gate, withParts("101"));
 		const task = data(response.body);
+
 		expect(response.status).toBe(200);
 		expect(task.name).toBe("T1");
 		expect((task.comments as Body[]).map((comment) => comment.text)).toStrictEqual(["hello"]);
@@ -47,6 +48,7 @@ describe("included requests", () => {
 		const { fake, gate } = setupGate(BARE);
 		const response = await answer(gate, withParts("101"));
 		const task = data(response.body);
+
 		expect(response.status).toBe(200);
 		expect(task.comments).toBeNull();
 		expect((task.subtasks as Body[]).map((subtask) => subtask.gid)).toStrictEqual(["104"]);
@@ -56,6 +58,7 @@ describe("included requests", () => {
 	it("asks for no part of a request that is refused", async () => {
 		const { fake, gate } = setupGate(READ);
 		const response = await answer(gate, withParts("999"));
+
 		expect(response.status).toBe(404);
 		expect(requests(fake).filter((sent) => sent.includes("/999/"))).toStrictEqual([]);
 	});
@@ -63,6 +66,7 @@ describe("included requests", () => {
 	it("places its parts by what the request read, without asking for it again", async () => {
 		const { fake, gate } = setupGate(READ);
 		await answer(gate, withParts("101"));
+
 		expect(asked(fake, "GET /tasks/101")).toBe(1);
 	});
 });

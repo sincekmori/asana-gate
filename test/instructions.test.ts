@@ -62,6 +62,7 @@ describe("the instructions about the token's user", () => {
 		"always give the user's gid when %s",
 		(name) => {
 			const { gate } = setupGate(POLICIES[name]);
+
 			expect(instructionsFor(gate.policy)).toContain(`gid ${WORLD.me.gid}). A user reference`);
 		},
 	);
@@ -69,6 +70,7 @@ describe("the instructions about the token's user", () => {
 	it("name the workspaces of the user that the policy shows, and the one a request means that names none", () => {
 		const one =
 			'They work in the workspace "Acme" (gid 1), which a tool that takes a workspace means when you name none.';
+
 		expect(told(POLICIES["everything readable"])).toContain(one);
 		expect(told(POLICIES["users readable, the workspace not"])).not.toContain("Acme");
 		expect(told(POLICIES["everything readable"], IN_TWO)).toContain(
