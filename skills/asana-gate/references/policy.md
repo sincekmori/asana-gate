@@ -225,6 +225,7 @@ Limits count per rule and action inside one gate process, over a sliding window,
 ### How a request is decided
 
 1. The request is matched to one of Asana's operations, and the objects it touches are loaded from Asana to find their place: workspace, team, portfolios, project, section, parent tasks, tags, assignee, custom field values.
+   A gid the body sends as a number rather than a string (`projects: [1200000000000123]`) is the gid its digits spell, as the request carries them on to Asana, so it names nothing a string could not.
 2. For each action the operation needs, the most specific matching rules decide.
    Specificity is the hierarchy level of the scope (see the table), then the number of filters; between rules of equal specificity, `deny` wins.
    A rule that mentions neither the action nor the scope does not take part.
