@@ -28,20 +28,25 @@ describe("what a policy says of the task or the project underneath", () => {
 	it("hides through Command what it hides of the object itself", async () => {
 		const tasks = commandGate(`${READ}  - where: { project: "23" }\n    deny: [task:read]\n`);
 		const hidden = await tasks.gate.execute({ method: "GET", path: "/command/tickets/109" });
+
 		expect([hidden.status, message(hidden.body)]).toStrictEqual([
 			404,
 			"ticket: Not a recognized ID: 109",
 		]);
+
 		const listed = await tasks.gate.execute({
 			method: "GET",
 			path: "/command/teamspaces/24/tickets",
 		});
+
 		expect(items(listed.body).map((item) => item.gid)).toStrictEqual(["108"]);
+
 		const projects = commandGate(`${READ}  - where: { project: "24" }\n    deny: [project:read]\n`);
 		const teamspace = await projects.gate.execute({
 			method: "GET",
 			path: "/command/teamspaces/24",
 		});
+
 		expect(teamspace.status).toBe(404);
 	});
 
@@ -49,6 +54,7 @@ describe("what a policy says of the task or the project underneath", () => {
 		const { fake, gate } = commandGate(`${READ}  - where: { tag: "41" }\n    deny: [task:read]\n`);
 		fake.api("POST", "/tasks/108/addTag", { tag: "41" });
 		const hidden = await gate.execute(TICKET_108);
+
 		expect(hidden.status).toBe(404);
 	});
 
@@ -59,15 +65,18 @@ describe("what a policy says of the task or the project underneath", () => {
 			path: "/command/tickets/108",
 			body: { name: "Renamed" },
 		});
+
 		expect([renamed.status, message(renamed.body)]).toStrictEqual([
 			403,
 			"asana-gate: task:update is not permitted on command_ticket 108",
 		]);
+
 		const confirmed = commandGate(`${ALL}  - confirm: [task:delete]\n`);
 		const deleted = await confirmed.gate.execute({
 			method: "DELETE",
 			path: "/command/tickets/108",
 		});
+
 		expect(deleted.status).toBe(428);
 	});
 
@@ -75,6 +84,7 @@ describe("what a policy says of the task or the project underneath", () => {
 		const { gate } = commandGate(`${READ}  - redact: { task: [notes, custom_fields] }\n`);
 		const response = await gate.execute(TICKET_108);
 		const ticket = data(response.body);
+
 		expect(
 			["description", "labels", "short_id"].filter((member) => member in ticket),
 		).toStrictEqual([]);
@@ -86,11 +96,14 @@ describe("what a policy says of the task or the project underneath", () => {
 			`${ALL}  - where: { project: "24" }\n    apply: { task: { name: { prefix: "[AI] " } } }\n`,
 		);
 		const created = await prefixed.gate.execute(NEW_TICKET);
+
 		expect([created.status, data(created.body).name]).toStrictEqual([201, "[AI] Add SSO"]);
+
 		const tagged = commandGate(
 			`${ALL}  - where: { project: "24" }\n    apply: { task: { tags: { add: ["41"] } } }\n`,
 		);
 		const refused = await tagged.gate.execute(NEW_TICKET);
+
 		expect([refused.status, message(refused.body)]).toStrictEqual([
 			400,
 			"asana-gate: the command_ticket does not satisfy the policy: task.tags is set by the policy, and Command does not take it",
@@ -106,15 +119,18 @@ describe("what a policy says of the task or the project underneath", () => {
 			path: "/command/tickets/108",
 			body: { description: "New text" },
 		});
+
 		expect([described.status, message(described.body)]).toStrictEqual([
 			403,
 			"asana-gate: updating task.notes is not permitted here (allowed fields: name)",
 		]);
+
 		const renamed = await gate.execute({
 			method: "PUT",
 			path: "/command/tickets/108",
 			body: { name: "Fix login now" },
 		});
+
 		expect(renamed.status).toBe(200);
 	});
 
@@ -126,15 +142,18 @@ describe("what a policy says of the task or the project underneath", () => {
 			path: "/command/tickets/108",
 			body: { assignee: "me" },
 		});
+
 		expect([assigned.status, message(assigned.body)]).toStrictEqual([
 			403,
 			"asana-gate: task:assign is not permitted on command_ticket 108",
 		]);
+
 		const completed = await gate.execute({
 			method: "PUT",
 			path: "/command/todos/111",
 			body: { is_completed: true },
 		});
+
 		expect([completed.status, message(completed.body)]).toStrictEqual([
 			403,
 			"asana-gate: task:complete is not permitted on command_todo 111",

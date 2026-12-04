@@ -40,17 +40,22 @@ describe("linking a release to a teamspace", () => {
 			`${ALL}  - where: { project: "24" }\n    deny: [command_ticket:update]\n`,
 		);
 		const unlinked = await gate.execute({ ...unlink, body: { teamspaces: ["24"] } });
+
 		expect([unlinked.status, message(unlinked.body)]).toStrictEqual([
 			403,
 			"asana-gate: command_ticket:update is not permitted on command_ticket 108",
 		]);
+
 		const linked = await gate.execute({ ...link, body });
+
 		expect([linked.status, data(linked.body).teamspaces]).toMatchObject([
 			200,
 			[{ gid: "24" }, { gid: "27" }],
 		]);
+
 		const frozen = commandGate(`${ALL}  - where: { project: "27" }\n    deny: [modify]\n`);
 		const refused = await frozen.gate.execute({ ...link, body });
+
 		expect([refused.status, message(refused.body)]).toStrictEqual([
 			403,
 			"asana-gate: project:update is not permitted on command_teamspace 27",
@@ -62,14 +67,19 @@ describe("linking a release to a teamspace", () => {
 		// Ticket 109, in teamspace 24 and the Secret project, goes into release 25 as well.
 		fake.api("POST", "/tasks/109/addProject", { project: "25" });
 		const refused = await gate.execute(UNLINK_24);
+
 		expect([refused.status, message(refused.body)]).toStrictEqual([
 			403,
 			"asana-gate: command_ticket:update is not permitted on command_release 25",
 		]);
+
 		const open = commandGate(ALL);
 		const unlinked = await open.gate.execute(UNLINK_24);
+
 		expect([unlinked.status, data(unlinked.body).teamspaces]).toStrictEqual([200, []]);
+
 		const left = await open.gate.execute({ method: "GET", path: "/command/releases/25/tickets" });
+
 		expect(gids(left.body)).toStrictEqual(["110"]);
 	});
 
@@ -80,18 +90,23 @@ describe("linking a release to a teamspace", () => {
 		// Release 26 is unlinked from teamspace 24 behind the gate's back.
 		fake.api("POST", "/command/releases/26/teamspaces/remove", { teamspaces: ["24"] });
 		const added = await gate.execute(ADD_108);
+
 		expect([added.status, message(added.body)]).toStrictEqual([
 			403,
 			"asana-gate: command_teamspace:update is not permitted on command_teamspace 24",
 		]);
+
 		const created = await gate.execute({
 			method: "POST",
 			path: "/command/tickets",
 			body: { name: "Ship it", teamspace: "24", releases: ["26"] },
 		});
+
 		expect(created.status).toBe(403);
+
 		// Release 25 is linked to it: nothing is linked.
 		const kept = await gate.execute({ ...ADD_108, path: "/command/releases/25/tickets/add" });
+
 		expect(kept.status).toBe(200);
 	});
 
@@ -101,6 +116,7 @@ describe("linking a release to a teamspace", () => {
 		);
 		fake.api("POST", "/command/releases/26/teamspaces/remove", { teamspaces: ["24"] });
 		const added = await gate.execute(ADD_108);
+
 		expect([added.status, message(added.body)]).toStrictEqual([
 			403,
 			"asana-gate: command_teamspace:update is not permitted on command_release 26",
