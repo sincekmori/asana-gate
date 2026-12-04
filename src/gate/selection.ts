@@ -173,6 +173,8 @@ const DEFAULT_LIST_FIELDS: Partial<Record<Resource, readonly string[]>> = {
 	time_period: ["display_name", "period", "start_on", "end_on"],
 	notification: ["story", "work_objects", "is_read", "created_at"],
 	access_request: ["requester", "target", "approval_status"],
+	command_teamspace: ["name", "is_archived"],
+	command_ticket: ["name", "short_id"],
 };
 
 /** Per resource, the `opt_fields` the loader needs to derive an object's facts. */

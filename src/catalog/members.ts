@@ -34,6 +34,12 @@ const WRITE_OPERATIONS: Partial<Record<Resource, readonly OperationId[]>> = {
 	goal_relationship: ["updateGoalRelationship"],
 	project_portfolio_setting: ["updateProjectPortfolioSetting"],
 	user: ["updateUser"],
+	command_teamspace: ["createCommandTeamspace", "updateCommandTeamspace"],
+	command_release: ["createCommandRelease", "updateCommandRelease"],
+	command_ticket: ["createCommandTicket", "updateCommandTicket"],
+	command_todo: ["createCommandTodo", "updateCommandTodo"],
+	command_label: ["createCommandLabel"],
+	command_coding_agent_session: ["createCommandCodingAgentSession"],
 };
 
 /**

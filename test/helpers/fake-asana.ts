@@ -35,7 +35,8 @@ import { isObject } from "../../src/json.ts";
  * portfolio 81 (Roadmap) holding project 22; and tasks 101 (in 31), 102 (in
  * 34), 103 (in 31, listed above 101, and in 34), 104 (a subtask of 101), 105
  * (completed, in 32), 106 (in no project) and 107 (in 33, tagged 41, assigned
- * to 51, created by 52), with a comment on 101.
+ * to 51, created by 52), with a comment on 101. Command's objects, views of
+ * projects and tasks underneath, are seeded when asked for (`command`).
  */
 
 type Json = Record<string, unknown>;
@@ -1262,10 +1263,13 @@ function nestedRoute(world: World, spec: OperationSpec, nested: Nested): Handler
 		: undefined;
 }
 
-/** The route an operation's shape implies, if it has one. */
+/** The route an operation's shape implies, if it has one (Command's are views of other objects, served by commandHandlers). */
 function shapeRoute(world: World, id: OperationId): Handler | undefined {
 	const spec: OperationSpec = OPERATIONS[id];
 	const segments = segmentsOf(spec);
+	if (segments[0] === "command") {
+		return undefined;
+	}
 	const lastParam = paramOf(segments.at(-1));
 	if (lastParam !== undefined) {
 		return objectRoute(world, spec, lastParam);
@@ -1600,6 +1604,241 @@ function otherHandlers(world: World): Partial<Record<OperationId, Handler>> {
 	};
 }
 
+/** An object named as Command names it: its gid, Command's type and its name. */
+const named = (type: string, object: Json): Json => ({
+	gid: object.gid,
+	resource_type: type,
+	name: object.name,
+});
+
+/**
+ * Command's operations, as views of the objects underneath: a teamspace and a
+ * release are projects marked `command:teamspace` and `command:release` in
+ * the world's lists, a ticket a task marked `command:ticket` that lives in
+ * its teamspace and its releases, and a to-do a subtask of its ticket marked
+ * `command:todo`. Labels (`command_label`, naming their `teamspace`), coding
+ * agents and coding agent sessions are objects of their own. A gid of
+ * another kind answers 404, as Asana's Command endpoints do.
+ */
+function commandHandlers(world: World): Partial<Record<OperationId, Handler>> {
+	const { store } = world;
+	const isMarked = (kind: string, gid: unknown): boolean =>
+		world.listAt(`command:${kind}`).includes(String(gid));
+	const marked = (kind: string, type: string, gid: string | undefined): Json => {
+		const object = world.lookup(type, gid);
+		return isMarked(kind, object.gid) ? object : refuse(notFound(kind, gid ?? ""));
+	};
+	/** A task as the Command API names it, by what it is underneath. */
+	const workRef = (task: Json): Json => {
+		if (isMarked("ticket", task.gid)) {
+			return named("command_ticket", task);
+		}
+		return isMarked("todo", task.gid) ? named("command_todo", task) : named("task", task);
+	};
+	const homes = (task: Json, kind: string): Json[] =>
+		membershipsOf(task)
+			.map((membership) => gidOf(membership.project))
+			.filter((gid) => isMarked(kind, gid))
+			.map((gid) => world.lookup("project", gid));
+	const ticketView = (task: Json): Json => {
+		const [teamspace] = homes(task, "teamspace");
+		const labels = world
+			.listAt(`labels:${String(task.gid)}`)
+			.map((gid) => store.get("command_label", gid));
+		return {
+			gid: task.gid,
+			resource_type: "command_ticket",
+			name: task.name,
+			short_id: teamspace === undefined ? null : `T-${String(task.gid)}`,
+			description: task.notes,
+			workspace: task.workspace,
+			teamspace: teamspace === undefined ? null : named("command_teamspace", teamspace),
+			releases: homes(task, "release").map((release) => named("command_release", release)),
+			assignee: task.assignee ?? null,
+			is_completed: task.completed === true,
+			labels: labels.filter((label) => label !== undefined).map((label) => refTo(label)),
+			todos: world.subtasksOf(String(task.gid)).map((todo) => named("command_todo", todo)),
+			dependencies: objectsIn(world, task.dependencies).map((dependency) => workRef(dependency)),
+		};
+	};
+	const todoView = (task: Json): Json => ({
+		gid: task.gid,
+		resource_type: "command_todo",
+		name: task.name,
+		workspace: task.workspace,
+		ticket: named("command_ticket", world.lookup("task", gidOf(task.parent))),
+		assignee: task.assignee ?? null,
+		is_completed: task.completed === true,
+	});
+	const releaseView = (project: Json): Json => ({
+		gid: project.gid,
+		resource_type: "command_release",
+		name: project.name,
+		workspace: project.workspace,
+		teamspaces: world
+			.listAt(`teamspaces:${String(project.gid)}`)
+			.map((gid) => named("command_teamspace", world.lookup("project", gid))),
+	});
+	const teamspaceView = (project: Json): Json => ({
+		gid: project.gid,
+		resource_type: "command_teamspace",
+		name: project.name,
+		workspace: project.workspace,
+		is_archived: project.archived === true,
+		labels: store
+			.all("command_label")
+			.filter((label) => gidOf(label.teamspace) === project.gid)
+			.map((label) => refTo(label)),
+	});
+	const ticketsOf = (teamspace: Json, query: URLSearchParams): Json[] => {
+		const releases = new Set(commaList(query.get("releases")));
+		return world
+			.tasksOfProject(String(teamspace.gid))
+			.filter((task) => isMarked("ticket", task.gid))
+			.filter(
+				(task) =>
+					releases.size === 0 ||
+					homes(task, "release").some((release) => releases.has(String(release.gid))),
+			);
+	};
+	return {
+		getCommandTicket: ({ params }) => ({
+			one: ticketView(marked("ticket", "task", params.ticket_gid)),
+		}),
+		getCommandTeamspace: ({ params }) => ({
+			one: teamspaceView(marked("teamspace", "project", params.teamspace_gid)),
+		}),
+		getCommandRelease: ({ params }) => ({
+			one: releaseView(marked("release", "project", params.release_gid)),
+		}),
+		getCommandReleaseTickets: ({ params }) => ({
+			many: world
+				.tasksOfProject(String(marked("release", "project", params.release_gid).gid))
+				.filter((task) => isMarked("ticket", task.gid))
+				.map((task) => ticketView(task)),
+		}),
+		getCommandTeamspaceTickets: ({ params, query }) => ({
+			many: ticketsOf(marked("teamspace", "project", params.teamspace_gid), query).map((task) =>
+				ticketView(task),
+			),
+		}),
+		createCommandTicket: ({ data }): Answer => {
+			const projects = [gidOf(data.teamspace), ...gidsIn(data.releases)].filter(
+				(gid) => gid !== undefined,
+			);
+			const task = world.createTask({
+				name: data.name,
+				notes: data.description ?? "",
+				projects,
+				...(data.assignee !== undefined && { assignee: data.assignee }),
+			});
+			world.listAt("command:ticket").push(String(task.gid));
+			return { one: ticketView(task), status: 201 };
+		},
+		updateCommandTicket: ({ params, data }): Answer => {
+			const task = marked("ticket", "task", params.ticket_gid);
+			if (typeof data.name === "string") {
+				task.name = data.name;
+			}
+			if (data.teamspace !== undefined) {
+				const old = new Set(homes(task, "teamspace").map((project) => String(project.gid)));
+				task.memberships = membershipsOf(task).filter(
+					(membership) => !old.has(gidOf(membership.project) ?? ""),
+				);
+				if (data.teamspace !== null) {
+					world.addToProject(task, marked("teamspace", "project", gidOf(data.teamspace)), {});
+				}
+			}
+			return { one: ticketView(task) };
+		},
+		addCommandReleaseTickets: ({ params, data }): Answer => {
+			const release = marked("release", "project", params.release_gid);
+			for (const gid of gidsIn(data.tickets)) {
+				const task = marked("ticket", "task", gid);
+				if (homes(task, "release").every((home) => home.gid !== release.gid)) {
+					world.addToProject(task, release, {});
+				}
+			}
+			return { one: releaseView(release) };
+		},
+		addCommandReleaseTeamspaces: ({ params, data }): Answer => {
+			const release = marked("release", "project", params.release_gid);
+			const linked = world.listAt(`teamspaces:${String(release.gid)}`);
+			for (const gid of gidsIn(data.teamspaces)) {
+				const teamspace = String(marked("teamspace", "project", gid).gid);
+				if (!linked.includes(teamspace)) {
+					linked.push(teamspace);
+				}
+			}
+			return { one: releaseView(release) };
+		},
+		removeCommandReleaseTeamspaces: ({ params, data }): Answer => {
+			const release = marked("release", "project", params.release_gid);
+			const unlinked = new Set(gidsIn(data.teamspaces));
+			const key = `teamspaces:${String(release.gid)}`;
+			world.lists.set(
+				key,
+				world.listAt(key).filter((gid) => !unlinked.has(gid)),
+			);
+			// Their tickets leave the release, and stay in their teamspace.
+			for (const task of world.tasksOfProject(String(release.gid))) {
+				if (homes(task, "teamspace").some((teamspace) => unlinked.has(String(teamspace.gid)))) {
+					task.memberships = membershipsOf(task).filter(
+						(membership) => gidOf(membership.project) !== release.gid,
+					);
+				}
+			}
+			return { one: releaseView(release) };
+		},
+		deleteCommandLabel: ({ params, query }): Answer => {
+			const teamspace = marked("teamspace", "project", query.get("teamspace") ?? undefined);
+			const label = store.get("command_label", params.label_gid ?? "");
+			if (label === undefined || gidOf(label.teamspace) !== teamspace.gid) {
+				refuse(notFound("label", params.label_gid ?? ""));
+			}
+			store.delete("command_label", String(label.gid));
+			return { one: {} };
+		},
+		createCommandTodo: ({ params, data }): Answer => {
+			const ticket = marked("ticket", "task", params.ticket_gid);
+			const task = world.createTask({
+				name: data.name,
+				parent: ticket.gid,
+				...(data.assignee !== undefined && { assignee: data.assignee }),
+			});
+			world.listAt("command:todo").push(String(task.gid));
+			return { one: todoView(task), status: 201 };
+		},
+		getCommandTodo: ({ params }) => ({ one: todoView(marked("todo", "task", params.todo_gid)) }),
+		createCommandCodingAgentSession: ({ data }): Answer => {
+			const target = world.lookup("task", gidOf(data.target));
+			if (!isMarked("ticket", target.gid) && !isMarked("todo", target.gid)) {
+				refuse(notFound("target", String(target.gid)));
+			}
+			const agent = world.lookup("command_coding_agent", gidOf(data.coding_agent));
+			const session = store.put({
+				gid: world.newGid(),
+				resource_type: "command_coding_agent_session",
+				status: "launching",
+				target: workRef(target),
+				coding_agent: named("command_coding_agent", agent),
+				workspace: target.workspace,
+				created_by: ref("user", ME),
+				created_at: now(),
+			});
+			return { one: session, status: 201 };
+		},
+		getCommandCodingAgentSession: ({ params }) => ({
+			one: world.lookup("command_coding_agent_session", params.session_gid),
+		}),
+		getCommandCodingAgents: ({ query }) => ({
+			many: store
+				.all("command_coding_agent")
+				.filter((agent) => gidOf(agent.workspace) === query.get("workspace")),
+		}),
+	};
+}
+
 /** The `POST /batch` actions, each served like a request of its own. */
 function batch(data: Json, serve: (sent: Sent) => Reply): Reply {
 	const actions = Array.isArray(data.actions)
@@ -1811,10 +2050,67 @@ function seed(world: World): void {
 	world.lists.set(`favorites:${ME}`, ["21", "23", "101", "102", "107"]);
 }
 
+/**
+ * Command's objects, for a fake asked for them: teamspaces 24 (Platform
+ * space, a project of team 11 with section 35) and 27 (Mobile space, of team
+ * 12, section 38); releases 25 (v1, section 36) and 26 (v2, section 37), both
+ * linked to 24; tickets 108 (in 24 and 25, label 43, waiting on the secret
+ * task 102), 109 (in 24 and in the Secret project 23) and 110 (in release 25
+ * alone); to-do 111 of ticket 108; label 43 (Bug bash) of teamspace 24; and
+ * coding agent 55 (Cursor) in workspace 1.
+ */
+function seedCommand(world: World): void {
+	const objects: Json[] = [
+		projectSeed("24", "Platform space", "11"),
+		projectSeed("25", "v1", "11"),
+		projectSeed("26", "v2", "11"),
+		projectSeed("27", "Mobile space", "12"),
+		sectionSeed("35", "Board", "24"),
+		sectionSeed("36", "Release", "25"),
+		sectionSeed("37", "Release", "26"),
+		sectionSeed("38", "Board", "27"),
+		taskSeed("108", "Fix login", {
+			memberships: [membership("24", "35"), membership("25", "36")],
+			dependencies: [ref("task", "102")],
+		}),
+		taskSeed("109", "Rotate keys", {
+			memberships: [membership("24", "35"), membership("23", "34")],
+		}),
+		taskSeed("110", "Release notes", { memberships: [membership("25", "36")] }),
+		taskSeed("111", "Write tests", { parent: ref("task", "108") }),
+		{
+			gid: "43",
+			resource_type: "command_label",
+			name: "Bug bash",
+			color: "blue",
+			teamspace: ref("project", "24"),
+		},
+		{
+			gid: "55",
+			resource_type: "command_coding_agent",
+			name: "Cursor",
+			workspace: ref("workspace", "1"),
+		},
+	];
+	for (const object of objects) {
+		world.store.put(object);
+	}
+	world.lists.set("command:teamspace", ["24", "27"]);
+	world.lists.set("command:release", ["25", "26"]);
+	world.lists.set("command:ticket", ["108", "109", "110"]);
+	world.lists.set("command:todo", ["111"]);
+	world.lists.set("section:35", ["108", "109"]);
+	world.lists.set("labels:108", ["43"]);
+	world.lists.set("teamspaces:25", ["24"]);
+	world.lists.set("teamspaces:26", ["24"]);
+}
+
 /** Options of {@link createFakeAsana}. */
 interface FakeOptions {
 	/** `opt_fields` the fake ignores, as Asana would one it does not honor on that path. */
 	readonly unhonoured?: (path: string, field: string) => boolean;
+	/** Seed Command's objects as well ({@link seedCommand}). */
+	readonly command?: boolean;
 }
 
 /** Builds a fresh world and a `fetch` that serves it. */
@@ -1830,6 +2126,9 @@ function createFakeAsana(options: FakeOptions = {}): {
 } {
 	const world = createWorld();
 	seed(world);
+	if (options.command === true) {
+		seedCommand(world);
+	}
 	const calls: Call[] = [];
 	const routes = new Map<OperationId, Handler>();
 
@@ -1867,6 +2166,7 @@ function createFakeAsana(options: FakeOptions = {}): {
 	const special: Partial<Record<OperationId, Handler>> = {
 		...taskHandlers(world),
 		...otherHandlers(world),
+		...commandHandlers(world),
 		createBatchRequest: ({ data }) => batch(data, serve),
 	};
 	for (const id of Object.keys(OPERATIONS) as OperationId[]) {

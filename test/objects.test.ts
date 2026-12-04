@@ -20,11 +20,16 @@ const readTwice = (): string[] => {
 describe("object operations", () => {
 	it("reads each resource by gid through one operation", () => {
 		expect(readTwice()).toStrictEqual([]);
-		expect(Object.keys(READ_OPERATIONS)).toHaveLength(40);
+		expect(Object.keys(READ_OPERATIONS)).toHaveLength(45);
 		expect([READ_OPERATIONS.task, READ_OPERATIONS.status_update]).toStrictEqual([
 			"getTask",
 			"getStatus",
 		]);
+		// Command's objects are read under `/command`, which no `/<resource>s/{gid}` path tells.
+		expect([
+			READ_OPERATIONS.command_ticket,
+			READ_OPERATIONS.command_coding_agent_session,
+		]).toStrictEqual(["getCommandTicket", "getCommandCodingAgentSession"]);
 	});
 
 	it("maps a resource_type to a resource the gate can judge from a gid alone", () => {
@@ -41,6 +46,11 @@ describe("object operations", () => {
 		expect(
 			["project_status", "actor", "enum_option"].map((type) => resourceOfType(type)),
 		).toStrictEqual(["status_update", "user", undefined]);
+		expect(
+			["command_ticket", "command_label", "command_work_stage", "command_code_change"].map((type) =>
+				resourceOfType(type),
+			),
+		).toStrictEqual(["command_ticket", "command_label", undefined, undefined]);
 	});
 
 	it("does not take a member of Object.prototype for a resource", () => {

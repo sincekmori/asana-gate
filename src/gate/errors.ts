@@ -31,11 +31,31 @@ const GATE_HELP =
 	"This request was refused by the asana-gate policy, not by Asana. Ask for the allowed actions of the object (they are listed as `allowed_actions` on every object the gate returns) before retrying.";
 
 /**
+ * The words an error names an object of a resource by, where they are not
+ * the resource's name: Command's paths and members name their objects by a
+ * shorter word (`/command/tickets/{ticket_gid}`, `teamspace`), and an error
+ * takes the word of the parameter or member, as it does wherever it was
+ * verified live (`task:` for `/tasks/{task_gid}`).
+ */
+const NAMED_AS: ReadonlyMap<string, string> = new Map([
+	["command_teamspace", "teamspace"],
+	["command_release", "release"],
+	["command_ticket", "ticket"],
+	["command_todo", "todo"],
+	["command_label", "label"],
+	["command_coding_agent", "coding_agent"],
+	["command_coding_agent_session", "session"],
+]);
+
+/** The word an error names an object of `type` by ({@link NAMED_AS}). */
+const wordOf = (type: string): string => NAMED_AS.get(type) ?? type;
+
+/**
  * The 404 Asana returns for a gid that does not exist (verified live:
  * `task: Not a recognized ID: 1234567890`); used for invisible objects too.
  */
 function notFound(type: string, gid: string): GateError {
-	return new GateError(404, `${type}: Not a recognized ID: ${gid}`);
+	return new GateError(404, `${wordOf(type)}: Not a recognized ID: ${gid}`);
 }
 
 /** The 404 Asana returns for a path that matches no operation (verified live). */
@@ -64,7 +84,7 @@ function badRequest(message: string): GateError {
 
 /** A request that names no `member` where it needs one, worded as Asana words it; `hint` tells how to name one. */
 function missingInput(member: string, hint?: string): GateError {
-	return badRequest(`${member}: Missing input${hint === undefined ? "" : `; ${hint}`}`);
+	return badRequest(`${wordOf(member)}: Missing input${hint === undefined ? "" : `; ${hint}`}`);
 }
 
 /** A request whose content breaks the policy's constraints; `problems` name each one. */

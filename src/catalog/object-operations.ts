@@ -54,17 +54,32 @@ function objectOperationOf(spec: OperationSpec): ObjectOperation | undefined {
 }
 
 /**
+ * The reads of one object by gid at a path of another form: Command's, under
+ * `/command` (a coding agent session's parameter is `session_gid`).
+ */
+const COMMAND_READS = {
+	command_teamspace: "getCommandTeamspace",
+	command_release: "getCommandRelease",
+	command_ticket: "getCommandTicket",
+	command_todo: "getCommandTodo",
+	command_coding_agent_session: "getCommandCodingAgentSession",
+} as const satisfies Partial<Record<Resource, OperationId>>;
+
+/**
  * Per resource, the operation that reads one object by gid. Its path is where
  * the loader fetches objects, and its response schema is what a test checks
  * the fields the gate reads against, so a renamed member in Asana's
  * definition fails the build instead of silently making objects unplaceable.
  */
-const READ_OPERATIONS: Readonly<Partial<Record<Resource, OperationId>>> = Object.fromEntries(
-	(Object.keys(OPERATIONS) as OperationId[]).flatMap((id) => {
-		const operation = objectOperationOf(OPERATIONS[id]);
-		return operation?.verb === "read" ? [[operation.resource, id] as const] : [];
-	}),
-);
+const READ_OPERATIONS: Readonly<Partial<Record<Resource, OperationId>>> = {
+	...Object.fromEntries(
+		(Object.keys(OPERATIONS) as OperationId[]).flatMap((id) => {
+			const operation = objectOperationOf(OPERATIONS[id]);
+			return operation?.verb === "read" ? [[operation.resource, id] as const] : [];
+		}),
+	),
+	...COMMAND_READS,
+};
 
 export { objectOperationOf, READ_OPERATIONS };
 export type { ObjectOperationId };

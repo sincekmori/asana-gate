@@ -222,7 +222,7 @@ function createPlanContext(inputs: PlanContextInputs): PlanContext {
 		...request,
 		async anchor(type, gid): Promise<Target> {
 			const named = given(type, gid);
-			return visible(type, named, await loader.load(type, named));
+			return visible(type, named, await loader.named(type, named));
 		},
 		async read(type, gid): Promise<Read> {
 			const named = given(type, gid);

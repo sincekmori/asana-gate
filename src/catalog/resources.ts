@@ -67,6 +67,13 @@ const RESOURCE_VERBS = {
 	time_tracking_entry: ["read", "create", "update", "delete"],
 	timesheet_approval_status: ["read", "create", "update"],
 	reaction: ["read"],
+	command_teamspace: ["read", "create", "update", "delete"],
+	command_release: ["read", "create", "update", "delete"],
+	command_ticket: ["read", "create", "update", "delete"],
+	command_todo: ["read", "create", "update", "delete"],
+	command_label: ["create", "delete"],
+	command_coding_agent: ["read"],
+	command_coding_agent_session: ["read", "create"],
 } as const satisfies Record<string, readonly string[]>;
 
 /** A resource type that policy actions can name. */
@@ -154,7 +161,9 @@ const FIELD_VERBS: Partial<Record<Resource, Readonly<Record<string, Verb>>>> = {
 /**
  * Actions that are never granted by a group (`read` / `write` / `admin`) or
  * a wildcard (`*`, `webhook:*`, `*:create`): they move data out of Asana or
- * out of asana-gate's control, so a policy must name them literally.
+ * out of asana-gate's control, so a policy must name them literally. A
+ * coding agent session hands a ticket or a to-do, and the repositories it
+ * names, to a third-party coding agent.
  */
 const EXPLICIT_ONLY_ACTIONS: ReadonlySet<Action> = new Set<Action>([
 	"webhook:create",
@@ -163,7 +172,81 @@ const EXPLICIT_ONLY_ACTIONS: ReadonlySet<Action> = new Set<Action>([
 	"organization_export:create",
 	"organization_export:read",
 	"audit_log:read",
+	"command_coding_agent_session:create",
 ]);
+
+/**
+ * Resources whose objects are objects of another resource underneath, which
+ * places them: Command's teamspaces and releases are projects, its tickets
+ * tasks, and its to-dos subtasks of their ticket. The Command API answers
+ * them in shapes of their own, which carry no placement.
+ */
+const UNDERLYING: Readonly<Partial<Record<Resource, "project" | "task">>> = {
+	command_teamspace: "project",
+	command_release: "project",
+	command_ticket: "task",
+	command_todo: "task",
+};
+
+/** The resource underneath objects of `resource` ({@link UNDERLYING}), or `resource` itself. */
+function underlyingOf(resource: Resource): Resource {
+	return UNDERLYING[resource] ?? resource;
+}
+
+/**
+ * The action of the same verb on the object underneath an object of
+ * Command's (`command_ticket:update` stands for `task:update`), which must be
+ * allowed as well: what is done to one is done to the other.
+ */
+function underlyingAction(action: Action): Action | undefined {
+	const at = action.indexOf(":");
+	const underlying = UNDERLYING[action.slice(0, at) as Resource];
+	const beneath = underlying === undefined ? undefined : `${underlying}:${action.slice(at + 1)}`;
+	return beneath !== undefined && isAction(beneath) ? beneath : undefined;
+}
+
+/**
+ * Per resource of Command's, the members of the object underneath that its
+ * own members stand for where the names differ (a member of the same name
+ * stands for itself): what a policy says of a task's `notes` holds for a
+ * ticket's `description`, and what it says of a task's custom fields for the
+ * Command fields a teamspace sets up for its tickets (type, size, work
+ * stage, labels, ticket ID and predicted dates).
+ */
+const STANDS_FOR: Readonly<Partial<Record<Resource, Readonly<Record<string, readonly string[]>>>>> =
+	{
+		command_ticket: {
+			description: ["notes"],
+			html_description: ["html_notes"],
+			is_completed: ["completed"],
+			type: ["custom_fields"],
+			size: ["custom_fields"],
+			work_stage: ["custom_fields"],
+			labels: ["custom_fields"],
+			short_id: ["custom_fields"],
+			predicted_start_on: ["custom_fields"],
+			predicted_completion_on: ["custom_fields"],
+			teamspace: ["memberships", "projects"],
+			releases: ["memberships", "projects"],
+		},
+		command_todo: { is_completed: ["completed"], ticket: ["parent"] },
+		command_teamspace: {
+			description: ["notes"],
+			html_description: ["html_notes"],
+			is_archived: ["archived"],
+		},
+		command_release: {
+			description: ["notes"],
+			html_description: ["html_notes"],
+			is_completed: ["completed"],
+			status: ["current_status_update", "current_status"],
+		},
+	};
+
+/** The members of the object underneath that `member` of an object of `resource` stands for ({@link STANDS_FOR}). */
+function membersUnderneath(resource: Resource, member: string): readonly string[] {
+	return STANDS_FOR[resource]?.[member] ?? [member];
+}
 
 export {
 	actionOf,
@@ -173,8 +256,13 @@ export {
 	isAction,
 	isResource,
 	readActionOf,
+	membersUnderneath,
 	RESOURCE_VERBS,
 	RESOURCES,
+	STANDS_FOR,
+	UNDERLYING,
+	underlyingAction,
+	underlyingOf,
 	VERB_TIERS,
 	verbOf,
 };

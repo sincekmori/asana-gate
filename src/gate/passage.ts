@@ -6,7 +6,12 @@ import { AsanaApiError } from "../asana/errors.ts";
 import type { QueryValue } from "../asana/query.ts";
 import { ruleFor } from "../catalog/classification.ts";
 import type { HttpMethod } from "../catalog/operation-spec.ts";
-import type { Resource } from "../catalog/resources.ts";
+import {
+	membersUnderneath,
+	type Resource,
+	UNDERLYING,
+	underlyingAction,
+} from "../catalog/resources.ts";
 import type { Logger } from "../log.ts";
 import {
 	constraintsFor,
@@ -107,12 +112,20 @@ interface ListOptions {
 /** Marks a nested reference to a hidden object, removed from the response. */
 const HIDDEN = Symbol("hidden");
 
-/** The members whose value lives inside the object that holds it: a project's (a portfolio's, a goal's) latest status update, and a project's brief. */
+/**
+ * The members whose value lives inside the object that holds it: a
+ * project's (a portfolio's, a goal's) latest status update, a project's
+ * brief, and the labels of a teamspace of Command's or of a ticket in it.
+ */
 const HELD_INSIDE: ReadonlySet<string> = new Set([
 	"current_status",
 	"current_status_update",
 	"project_brief",
+	"labels",
 ]);
+
+/** The members of a task that say where it is, which `add_project` and `remove_project` change rather than an update. */
+const PLACEMENT: ReadonlySet<string> = new Set(["memberships", "projects"]);
 
 /** Whether showing `before` as `shown` took a reference out: the member itself, or an item of its list. */
 const lostReference = (before: unknown, shown: unknown): boolean =>
@@ -362,7 +375,12 @@ class Passage {
 		const limits = new Map<string, { limit: EffectiveLimit; units: Set<number> }>();
 		for (const check of checks) {
 			const effective = constraintsFor(this.policy, check.target.facts);
-			for (const action of [...check.actions, ...(check.counted ?? [])]) {
+			// An action on an object of Command's is one on the object underneath as well, with its confirmations and limits.
+			const actions = [...check.actions, ...(check.counted ?? [])].flatMap((action) => {
+				const beneath = underlyingAction(action);
+				return beneath === undefined ? [action] : [action, beneath];
+			});
+			for (const action of actions) {
 				for (const rule of effective.confirm.get(action) ?? []) {
 					pending.push({
 						action,
@@ -442,19 +460,37 @@ class Passage {
 		}
 		for (const action of check.actions) {
 			if (!isAllowed(this.policy, target.facts, action)) {
-				throw forbidden(action, target.type, target.gid);
+				// The refusal names what is not allowed: the action underneath, when it alone is not.
+				const beneath = underlyingAction(action);
+				const refused =
+					beneath !== undefined && !isAllowed(this.policy, target.facts, beneath)
+						? beneath
+						: action;
+				throw forbidden(refused, target.type, target.gid);
 			}
 		}
 		if (check.fields === undefined || check.fields.keys.length === 0) {
 			return;
 		}
-		const allowlist = fieldAllowlist(this.policy, target.facts, check.fields.resource);
-		if (allowlist === undefined) {
-			return;
+		const { resource, keys } = check.fields;
+		this.enforceFields(target.facts, resource, keys);
+		const underlying = UNDERLYING[resource];
+		if (underlying !== undefined) {
+			// An update through Command changes the members of the object underneath its members stand
+			// for; where a ticket is (its teamspace, its releases) changes by the verbs of a task's projects.
+			const beneath = keys
+				.flatMap((key) => membersUnderneath(resource, key))
+				.filter((member) => !PLACEMENT.has(member));
+			this.enforceFields(target.facts, underlying, [...new Set(beneath)]);
 		}
-		const denied = check.fields.keys.find((key) => !allowlist.has(key));
-		if (denied !== undefined) {
-			throw forbiddenField(check.fields.resource, denied, allowlist);
+	}
+
+	/** Refuses an update of `keys` that the `fields` allowlist of `resource` in force does not name. */
+	private enforceFields(facts: Facts, resource: Resource, keys: readonly string[]): void {
+		const allowlist = fieldAllowlist(this.policy, facts, resource);
+		const denied = allowlist === undefined ? undefined : keys.find((key) => !allowlist.has(key));
+		if (allowlist !== undefined && denied !== undefined) {
+			throw forbiddenField(resource, denied, allowlist);
 		}
 	}
 
@@ -710,8 +746,12 @@ class Passage {
 		}
 		if (!hasPlace(type)) {
 			// At workspace level an object is part of what names it (a task's assignee, its tags): it stays,
-			// shown as the workspaces of what names it say (any of the token's, for an event's change).
-			const facts = this.loader.atWorkspaceLevel(undefined, shown.facts);
+			// shown as the workspaces of what names it say (any of the token's, for an event's change), or
+			// as the object that holds it says, when it lives inside that (a teamspace's labels).
+			const facts =
+				shown.inside === true && shown.facts !== undefined
+					? shown.facts
+					: this.loader.atWorkspaceLevel(undefined, shown.facts);
 			return this.scrubNested(this.redacted(type, value, facts), shown);
 		}
 		const facts = await this.nestedFacts(type, value, shown);
