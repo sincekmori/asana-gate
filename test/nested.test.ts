@@ -47,6 +47,7 @@ describe("references a custom field holds", () => {
 		const field = refer(fake, ["102", "23", "105"]);
 		const response = await gate.execute({ method: "GET", path: "/tasks/101" });
 		const [shown] = data(response.body).custom_fields as Body[];
+
 		expect(shown).toMatchObject({
 			gid: field,
 			reference_value: [{ gid: "105", resource_type: "task", name: "T5 done" }],
@@ -63,6 +64,7 @@ describe("references a custom field holds", () => {
 			path: "/tasks/101",
 			query: { opt_fields: "custom_fields.display_value,custom_fields.reference_value.name" },
 		});
+
 		expect(data(response.body).custom_fields).toStrictEqual([
 			{
 				gid: expect.any(String) as string,
@@ -83,6 +85,7 @@ describe("references a custom field holds", () => {
 			path: "/tasks/101",
 			query: { opt_fields: "custom_fields.display_value" },
 		});
+
 		// The gate asks for the references beside the text, and answers the caller's fields.
 		expect(data(response.body).custom_fields).toStrictEqual([{ gid: field, display_value: null }]);
 		expect(fieldsSentTo(fake, "/tasks/101")).toContain("custom_fields.reference_value");
@@ -97,6 +100,7 @@ describe("references a custom field holds", () => {
 			query: { opt_fields: "custom_fields.reference_value.name,custom_fields.display_value" },
 		});
 		const item = items(response.body).find((task) => task.gid === "101");
+
 		expect(item?.custom_fields).toMatchObject([
 			{ reference_value: [{ gid: "105", name: "T5 done" }], display_value: null },
 		]);
@@ -111,6 +115,7 @@ describe("the objects a request names", () => {
 			gate.execute({ method: "GET", path: "/events", query: { resource } });
 		// `resource` may name a project, a task and more: the message tells neither the type nor the existence.
 		const [hidden, nothing] = await Promise.all([events("102"), events("999")]);
+
 		expect(message(hidden.body)).toBe("project: Not a recognized ID: 102");
 		expect(message(nothing.body)).toBe("project: Not a recognized ID: 999");
 	});
@@ -125,6 +130,7 @@ describe("the objects a request names", () => {
 				body: { custom_fields: { [field]: ["105", gid] } },
 			});
 		const [task, project, nothing] = await Promise.all([set("102"), set("23"), set("999")]);
+
 		expect([task.status, project.status, nothing.status]).toStrictEqual([404, 404, 404]);
 		expect(message(task.body)).toBe("task: Not a recognized ID: 102");
 		expect(message(project.body)).toBe("task: Not a recognized ID: 23");
@@ -144,6 +150,7 @@ describe("the objects a request names", () => {
 			});
 			return [response.status, data(response.body).custom_fields];
 		};
+
 		await expect(set("105")).resolves.toStrictEqual([
 			200,
 			[{ gid: field, display_value: "T5 done" }],
@@ -162,6 +169,7 @@ describe("the objects a request names", () => {
 			path: "/tasks",
 			body: { name: "new", projects: ["21"], custom_fields: { [field]: "102" } },
 		});
+
 		expect(response.status).toBe(404);
 		expect(fake.calls.filter((call) => call.method === "POST")).toStrictEqual([]);
 	});
@@ -176,6 +184,7 @@ describe("the objects a request names", () => {
 				body: { custom_fields: { [field]: value } },
 			});
 		const answers = await Promise.all([set(102), set([{ gid: "102" }]), set(" 102")]);
+
 		expect(answers.map((answer) => answer.status)).toStrictEqual([404, 404, 404]);
 		expect(fake.calls.filter((call) => call.method === "PUT")).toStrictEqual([]);
 	});
@@ -185,6 +194,7 @@ describe("references a membership holds", () => {
 	it("removes a hidden project and section from a visible task's memberships", async () => {
 		const { gate } = setupGate(TASKS_ONLY);
 		const response = await gate.execute({ method: "GET", path: "/tasks/107" });
+
 		expect(response.status).toBe(200);
 		// As in `projects`, where the project is a reference of the task itself.
 		expect(data(response.body)).toMatchObject({
@@ -201,6 +211,7 @@ describe("references a membership holds", () => {
 			path: "/tasks/101",
 			query: { opt_fields: "memberships.project.name,memberships.project.notes" },
 		});
+
 		expect(data(response.body).memberships).toStrictEqual([
 			{ project: { gid: "21", name: "Backend" } },
 		]);
@@ -216,6 +227,7 @@ describe("references a membership holds", () => {
 			path: "/tasks/107",
 			query: { opt_fields: "memberships.project.name,memberships.project.team.name" },
 		});
+
 		expect(data(response.body).memberships).toStrictEqual([
 			{ project: { gid: "22", name: "Design System", team: null } },
 		]);
@@ -224,6 +236,7 @@ describe("references a membership holds", () => {
 	it("loads nothing to check what the answer leaves out", async () => {
 		const { fake, gate } = setupGate(POLICY);
 		await gate.execute({ method: "GET", path: "/tasks/101", query: { opt_fields: "name" } });
+
 		// The gate asks for the task's memberships to place it, and cuts them back unchecked.
 		expect(requests(fake)).toStrictEqual(["GET /tasks/101"]);
 	});
@@ -238,6 +251,7 @@ describe("what events and notifications name", () => {
 			path: "/events",
 			query: { resource: "21", sync: "token-1", opt_fields: "resource.name,resource.notes" },
 		});
+
 		expect(items(response.body)).toStrictEqual([{ resource: { gid: "101", name: "T1" } }]);
 	});
 
@@ -248,6 +262,7 @@ describe("what events and notifications name", () => {
 			path: "/events",
 			query: { resource: "21", sync: "token-1", opt_fields: "action" },
 		});
+
 		// The event of the hidden task 102 goes, though the caller left `resource` out.
 		expect(items(response.body)).toStrictEqual([{ action: "changed" }]);
 		expect(fieldsSentTo(fake, "/events")).toStrictEqual(
@@ -260,6 +275,7 @@ describe("what events and notifications name", () => {
 		putNotification(fake, { gid: "601", task: "101" });
 		putNotification(fake, { gid: "602", task: "102" });
 		const response = await gate.execute(notifications("is_read"));
+
 		expect(items(response.body)).toStrictEqual([{ gid: "601", is_read: false }]);
 	});
 });

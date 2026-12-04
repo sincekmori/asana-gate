@@ -48,6 +48,7 @@ describe("checkRequirement", () => {
 
 	it("checks text operators", () => {
 		const requirement = { prefix: "[AI] ", max_length: 12, not_matches: /secret/iu };
+
 		expect(checkRequirement("[AI] hello", requirement, { verb: "create" })).toStrictEqual([]);
 		expect(checkRequirement("hello", requirement, { verb: "create" })).toStrictEqual([
 			'must start with "[AI] "',
@@ -57,6 +58,7 @@ describe("checkRequirement", () => {
 
 	it("checks value sets against references, lists and scalars", () => {
 		const requirement = { in: new Set(["51"]) };
+
 		expect(checkRequirement("51", requirement, { verb: "create" })).toStrictEqual([]);
 		expect(checkRequirement({ gid: "52" }, requirement, { verb: "create" })).toStrictEqual([
 			"must be one of 51",

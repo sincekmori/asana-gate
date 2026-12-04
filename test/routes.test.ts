@@ -50,6 +50,7 @@ function failingPuts(fake: Fake): typeof globalThis.fetch {
 describe("routes that reach the same objects", () => {
 	it("filters a workspace's lists item by item, whichever path names the workspace", async () => {
 		const { gate } = setupGate(PROJECT_ONLY);
+
 		await expect(gidsOf(gate, "/projects?workspace=1")).resolves.toStrictEqual(["21"]);
 		await expect(gidsOf(gate, "/workspaces/1/projects")).resolves.toStrictEqual(["21"]);
 		// Task 103 is also in project 23, which this policy does not let anyone read.
@@ -62,6 +63,7 @@ describe("routes that reach the same objects", () => {
 
 	it("filters a user's teams like the workspace's", async () => {
 		const { gate } = setupGate(TEAM_ONLY);
+
 		await expect(gidsOf(gate, "/workspaces/1/teams")).resolves.toStrictEqual(["11"]);
 		await expect(gidsOf(gate, "/users/51/teams?organization=1")).resolves.toStrictEqual(["11"]);
 	});
@@ -71,6 +73,7 @@ describe("routes that reach the same objects", () => {
 		const responses = await Promise.all(
 			["/users/.", "/users/%2E", "/tasks/.."].map((path) => gate.execute({ method: "GET", path })),
 		);
+
 		expect(responses.map((response) => response.status)).toStrictEqual([404, 404, 404]);
 		await expect(gate.explain("access_request", "")).rejects.toMatchObject({ status: 404 });
 		await expect(gate.explain("task", ".")).rejects.toMatchObject({ status: 404 });
@@ -83,6 +86,7 @@ describe("routes that reach the same objects", () => {
 			path: "/tasks/101",
 			body: { completed: true },
 		});
+
 		expect(completed.status).toBe(500);
 		// The change reached Asana: task 101 is completed now, and no longer updatable.
 		await expect(

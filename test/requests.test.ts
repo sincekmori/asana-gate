@@ -45,6 +45,7 @@ describe("attachments", () => {
 	it("checks the members the form carries", async () => {
 		const { gate } = setupGate(POLICY);
 		const response = await gate.execute(linkRequest("101", "exfil", gate.policy));
+
 		expect(response.status).toBe(400);
 		expect(message(response.body)).toContain("url may not be set");
 	});
@@ -52,6 +53,7 @@ describe("attachments", () => {
 	it("sends the members as the policy shaped them", async () => {
 		const { fake, gate } = setupGate(POLICY);
 		const response = await gate.execute(linkRequest("107", "doc", gate.policy));
+
 		expect(response.status).toBe(201);
 		expect(fake.calls.find((call) => call.method === "POST")?.form?.name).toBe("[AI] doc");
 	});
@@ -71,6 +73,7 @@ describe("request bodies and paths", () => {
 		const { gate } = setupGate(POLICY);
 		const sent = (input: Record<string, unknown>): unknown =>
 			requestOf("asana_create_task", { name: "x", ...input }, gate.policy).body;
+
 		expect(sent({ projects: [] })).toMatchObject({ workspace: "1" });
 		expect(sent({ projects: ["21"] })).not.toHaveProperty("workspace");
 		expect(sent({ parent: "101" })).not.toHaveProperty("workspace");
@@ -103,6 +106,7 @@ describe("request bodies and paths", () => {
 			},
 			gate.policy,
 		);
+
 		expect(sent.query).toStrictEqual({
 			"created_by.any": "me",
 			due_on: "2026-11-30",
@@ -117,6 +121,7 @@ describe("request bodies and paths", () => {
 			{ name: "a", table: "71" },
 			{ name: "b", table: "71", custom_fields: { "5": "x" } },
 		];
+
 		expect(requestOf("asana_create_records", { records }, gate.policy)).toStrictEqual({
 			method: "POST",
 			path: "/batch",
@@ -124,11 +129,13 @@ describe("request bodies and paths", () => {
 				actions: records.map((data) => ({ method: "post", relative_path: "/records", data })),
 			},
 		});
+
 		const renamed = requestOf(
 			"asana_update_records",
 			{ records: [{ record_gid: "81", name: "c" }] },
 			gate.policy,
 		);
+
 		expect(renamed.body).toStrictEqual({
 			actions: [{ method: "put", relative_path: "/records/81", data: { name: "c" } }],
 		});
@@ -136,6 +143,7 @@ describe("request bodies and paths", () => {
 
 	it("reads the notifications and the teams of a user in the only workspace the policy shows", () => {
 		const { gate } = setupGate(POLICY);
+
 		expect(requestOf("asana_list_notifications", { limit: 5 }, gate.policy)).toStrictEqual({
 			method: "GET",
 			path: "/users/me/notifications",
@@ -150,12 +158,15 @@ describe("request bodies and paths", () => {
 
 	it("reads a task and a project with the parts asked for, and alone otherwise", () => {
 		const { gate } = setupGate(POLICY);
+
 		expect(requestOf("asana_get_task", { task_gid: "101" }, gate.policy).include).toStrictEqual({});
+
 		const task = requestOf(
 			"asana_get_task",
 			{ task_gid: "101", include_comments: true, comment_limit: 3 },
 			gate.policy,
 		);
+
 		expect(task.include).toStrictEqual({
 			comments: {
 				method: "GET",
@@ -163,11 +174,13 @@ describe("request bodies and paths", () => {
 				query: { resource_subtype: "comment_added", sort_ascending: "false", limit: "3" },
 			},
 		});
+
 		const project = requestOf(
 			"asana_get_project",
 			{ project_gid: "21", include_sections: true, include_task_counts: true },
 			gate.policy,
 		);
+
 		expect(project.include).toStrictEqual({
 			sections: { method: "GET", path: "/projects/21/sections", query: { limit: "100" } },
 			task_counts: requestOf("asana_get_project_task_counts", { project_gid: "21" }, gate.policy),
@@ -181,12 +194,15 @@ describe("request bodies and paths", () => {
 			path: "/tasks",
 			body: { data: { name: "x", projects: ["21"] }, options: { fields: ["name"] } },
 		});
+
 		expect(enveloped.status).toBe(201);
+
 		const odd = await gate.execute({
 			method: "POST",
 			path: "/tasks",
 			body: { data: { name: "x", projects: ["21"] }, extra: true },
 		});
+
 		expect(odd.status).toBe(400);
 	});
 
@@ -194,6 +210,7 @@ describe("request bodies and paths", () => {
 		const { gate } = setupGate(POLICY);
 		const paths = ["/tasks/%E0%A4%A", "/tasks/\uD800", "https://", "/tasks/%"];
 		const statuses = await Promise.all(paths.map((path) => statusOf(gate, path)));
+
 		expect(statuses).toStrictEqual([404, 404, 404, 404]);
 	});
 });

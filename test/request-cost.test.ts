@@ -48,6 +48,7 @@ describe("a task's team", () => {
 	it("is read from the membership, without fetching the project", async () => {
 		const { fake, gate } = setupGate(TEAM_POLICY);
 		const response = await gate.execute({ method: "GET", path: "/projects/21/tasks" });
+
 		expect(items(response.body).map((task) => task.gid)).toStrictEqual(["101", "105"]);
 		expect(requests(fake)).toStrictEqual(["GET /projects/21", "GET /projects/21/tasks"]);
 		expect(fieldsSentTo(fake, "/projects/21/tasks")).toStrictEqual(
@@ -60,6 +61,7 @@ describe("a task's team", () => {
 			unhonoured: (_path, field) => field.endsWith("memberships.project.team"),
 		});
 		const response = await gate.execute({ method: "GET", path: "/projects/21/tasks" });
+
 		expect(items(response.body).map((task) => task.gid)).toStrictEqual(["101", "105"]);
 		expect(requests(fake)).toStrictEqual([
 			"GET /projects/21",
@@ -71,6 +73,7 @@ describe("a task's team", () => {
 	it("is neither asked for nor looked up when no rule names a team", async () => {
 		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({ method: "GET", path: "/projects/21/tasks" });
+
 		expect(items(response.body).map((task) => task.gid)).toStrictEqual(["101", "105"]);
 		expect(requests(fake)).toStrictEqual(["GET /projects/21", "GET /projects/21/tasks"]);
 		expect(fieldsSentTo(fake, "/projects/21/tasks")).not.toContain("memberships.project.team");
@@ -82,6 +85,7 @@ describe("the task members the gate asks for", () => {
 		const { fake, gate } = setupGate(PROJECT_POLICY);
 		await gate.execute({ method: "GET", path: "/projects/21/tasks" });
 		const sent = fieldsSentTo(fake, "/projects/21/tasks");
+
 		expect(sent).toStrictEqual(
 			expect.arrayContaining([
 				"name",
@@ -91,6 +95,7 @@ describe("the task members the gate asks for", () => {
 				"memberships.section",
 			]),
 		);
+
 		for (const member of TASK_ATTRIBUTES) {
 			expect(sent).not.toContain(member);
 		}
@@ -113,6 +118,7 @@ rules:
     deny: [task:delete]
 `);
 		await gate.execute({ method: "GET", path: "/projects/21/tasks" });
+
 		expect(fieldsSentTo(fake, "/projects/21/tasks")).toStrictEqual(expect.arrayContaining(members));
 	});
 
@@ -120,6 +126,7 @@ rules:
 		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const loader = new FactsLoader({ client: gate.client, policy: gate.policy, allFacts: true });
 		const loaded = await loader.load("task", "107");
+
 		expect(loaded?.facts).toMatchObject({
 			tags: new Set(["41"]),
 			assignee: "51",
@@ -140,6 +147,7 @@ describe("what an answer tells of the objects it names", () => {
 	it("judges a project's team by the project", async () => {
 		const { fake, gate } = setupGate(TEAM_POLICY);
 		await gate.execute({ method: "GET", path: "/projects/21", query: { opt_fields: "name,team" } });
+
 		expect(requests(fake)).toStrictEqual(["GET /projects/21"]);
 	});
 
@@ -147,10 +155,13 @@ describe("what an answer tells of the objects it names", () => {
 		const query = { opt_fields: "name,memberships.section" };
 		const plain = setupGate(PROJECT_POLICY);
 		await plain.gate.execute({ method: "GET", path: "/projects/21/tasks", query });
+
 		expect(requests(plain.fake)).toStrictEqual(["GET /projects/21", "GET /projects/21/tasks"]);
+
 		// A section selected alone carries no name to match the rule's by.
 		const named = setupGate(BY_NAME);
 		await named.gate.execute({ method: "GET", path: "/projects/21/tasks", query });
+
 		expect(requests(named.fake)).toContain("GET /sections/31");
 	});
 
@@ -161,6 +172,7 @@ describe("what an answer tells of the objects it names", () => {
 			path: "/workspaces/1/projects",
 			query: { opt_fields: "name,current_status_update" },
 		});
+
 		// Neither a project nor its status update is asked for again to place what the list shows.
 		expect(requests(fake)).toStrictEqual(["GET /workspaces/1/projects"]);
 	});
@@ -173,6 +185,7 @@ describe("what an answer tells of the objects it names", () => {
 		fake.api("POST", "/portfolios", { name: "Nested", workspace: "1" });
 		fake.api("POST", "/portfolios/81/addItem", { item: "1001" });
 		await gate.execute({ method: "GET", path: "/tasks/101" });
+
 		expect(asked(fake, "GET /portfolios/1001/items")).toBe(1);
 	});
 });
@@ -182,6 +195,7 @@ describe("probing an object of unknown type", () => {
 	it("tries the first type alone and the others at once", async () => {
 		const { fake, gate, concurrency } = trackedGate(PROJECT_POLICY);
 		await gate.execute({ method: "GET", path: "/events", query: { resource: "31" } });
+
 		expect(requests(fake).slice(0, 5)).toStrictEqual([
 			"GET /projects/31",
 			"GET /tasks/31",
@@ -195,6 +209,7 @@ describe("probing an object of unknown type", () => {
 	it("costs one request when the first type is the object's", async () => {
 		const { fake, gate } = trackedGate(PROJECT_POLICY);
 		await gate.execute({ method: "GET", path: "/events", query: { resource: "21" } });
+
 		expect(requests(fake)).toStrictEqual(["GET /projects/21", "GET /events"]);
 	});
 
@@ -205,6 +220,7 @@ describe("probing an object of unknown type", () => {
 			path: "/events",
 			query: { resource: "101" },
 		});
+
 		expect(response.status).toBe(412);
 	});
 
@@ -215,6 +231,7 @@ describe("probing an object of unknown type", () => {
 			path: "/events",
 			query: { resource: "31" },
 		});
+
 		expect(response.status).toBe(500);
 	});
 });

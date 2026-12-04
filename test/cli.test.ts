@@ -43,6 +43,7 @@ function flagOf(target: Command, name: string): FlagSpec {
 describe("command line commands", () => {
 	it("derives one command per tool that has a command-line form", () => {
 		const shaped = TOOLS.filter((tool) => tool.cli !== false);
+
 		expect(COMMANDS).toHaveLength(shaped.length);
 		expect(nouns()).toStrictEqual([
 			"task",
@@ -69,30 +70,40 @@ describe("command line commands", () => {
 
 	it("names positionals and flags from the tool's schema", () => {
 		const update = command("task", "update");
+
 		expect(usageOf(update)).toBe("task update <task_gid>");
+
 		const flags = update.flags.filter((flag) => !flag.positional).map((flag) => flag.flag);
+
 		expect(flags).toStrictEqual(
 			expect.arrayContaining(["name", "notes", "assignee", "due-on", "completed", "custom-fields"]),
 		);
+
 		const section = command("task", "move").flags.find((flag) => flag.key === "section_gid");
+
 		expect(section?.flag).toBe("section");
 		expect(command("find").verb).toBe("");
 	});
 
 	it("coerces command-line values to the schema's types", async () => {
 		const update = command("task", "update");
+
 		await expect(coerce(flagOf(update, "completed"), true)).resolves.toBe(true);
 		await expect(coerce(flagOf(update, "assignee"), "null")).resolves.toBeNull();
 		await expect(coerce(flagOf(update, "custom-fields"), '{"1":"x"}')).resolves.toStrictEqual({
 			"1": "x",
 		});
+
 		const projects = flagOf(command("task", "create"), "projects");
+
 		await expect(coerce(projects, ["1,2", "3"])).resolves.toStrictEqual(["1", "2", "3"]);
 	});
 
 	it("writes help for nouns and verbs", () => {
 		expect(nounHelp("task")).toContain("task create");
+
 		const help = commandHelp(command("task", "create"));
+
 		expect(help).toContain("--name <string>");
 		expect(help).toContain("(required)");
 		expect(help).toContain("--json");
@@ -105,12 +116,16 @@ describe("tool declarations", () => {
 		expect(TOOLS.flatMap((tool) => tool.needs).filter((action) => !isAction(action))).toStrictEqual(
 			[],
 		);
+
 		const tasks = flagOf(command("task", "create-many"), "tasks");
+
 		expect(tasks.kind).toBe("json");
 		await expect(coerce(tasks, '[{"name":"a"}]')).resolves.toStrictEqual([{ name: "a" }]);
+
 		const dir = await mkdtemp(join(tmpdir(), "asana-gate-flags-"));
 		const file = join(dir, "tasks.json");
 		await writeFile(file, '[{"name":"b"}]');
+
 		await expect(coerce(tasks, `@${file}`)).resolves.toStrictEqual([{ name: "b" }]);
 	});
 
@@ -118,8 +133,11 @@ describe("tool declarations", () => {
 		const tasks = flagOf(command("task", "create-many"), "tasks");
 		const dir = await mkdtemp(join(tmpdir(), "asana-gate-flags-"));
 		await writeFile(join(dir, "tasks.json"), '[{"name":"c"}]');
+
 		await expect(coerce(tasks, "@tasks.json", dir)).resolves.toStrictEqual([{ name: "c" }]);
+
 		const missing = coerce(tasks, "@missing.json", dir);
+
 		await expect(missing).rejects.toBeInstanceOf(UsageError);
 		await expect(missing).rejects.toThrow(/^cannot read @missing\.json: /u);
 	});
@@ -140,6 +158,7 @@ describe("output rendering", () => {
 			],
 			next_page: { offset: "abc" },
 		});
+
 		expect(text).toContain("GID  NAME  COMPLETED  ASSIGNEE  ALLOWED");
 		expect(text).toContain("1    T1    no         Me        read,update");
 		expect(text).toContain("(more: pass --offset abc)");
@@ -155,6 +174,7 @@ describe("output rendering", () => {
 				tags: [],
 			},
 		});
+
 		expect(text).toBe("gid: 1\nname: T1\nassignee: Me (9)\ntags: ");
 		expect(renderErrors(403, { errors: [{ message: "asana-gate: nope" }] })).toBe(
 			"403 asana-gate: nope",
@@ -177,6 +197,7 @@ describe("output rendering", () => {
 				{ status_code: 403, body: { errors: [{ message: "asana-gate: nope" }] } },
 			],
 		});
+
 		expect(text).toBe("1. 201 1 T1\n2. 403 asana-gate: nope");
 	});
 });

@@ -65,6 +65,7 @@ describe("compilePolicy", () => {
 
 	it("lets `fields` grant a limited update (plus the verbs the fields stand for)", () => {
 		const rule = policy.rules.at(5);
+
 		expect(rule?.actions.has("task:update")).toBe(true);
 		expect(rule?.actions.has("task:complete")).toBe(true);
 		expect(rule?.actions.has("task:assign")).toBe(true);
@@ -123,10 +124,13 @@ describe("constraint values and member names", () => {
 `);
 		const constraints = compiled.rules.find((rule) => rule.effect === "constrain")?.constraints;
 		const require = constraints?.require.get("task");
+
 		expect(require?.get("tags")?.not_in).toStrictEqual(new Set(["42"]));
 		expect(require?.get("assignee")?.in).toStrictEqual(new Set(["51"]));
 		expect(require?.get("custom_fields.61")?.in).toStrictEqual(new Set(["71"]));
+
 		const apply = constraints?.apply.get("task");
+
 		expect(apply?.get("tags")?.add).toStrictEqual(["41"]);
 		expect(apply?.get("custom_fields.61")?.default).toBe("71");
 	});
@@ -141,6 +145,7 @@ describe("constraint values and member names", () => {
 		const require = compiled.rules.find((rule) => rule.effect === "constrain")?.constraints
 			?.require;
 		const shown = (key: string): string => constraintJson(require?.get("task")?.get(key));
+
 		expect(shown("tags")).toBe('{"not_in":["42"]}');
 		expect(shown("name")).toBe('{"matches":"/^AI: /u"}');
 	});
@@ -171,6 +176,7 @@ describe("constraint values and member names", () => {
 			"  - allow: [read]\n    fields: { task: [dependencies, dependents] }\n",
 		);
 		const rule = compiled.rules.find((one) => one.fields !== undefined);
+
 		expect(rule?.fields?.get("task")).toStrictEqual(new Set(["dependencies", "dependents"]));
 	});
 
@@ -210,6 +216,7 @@ describe("parsePolicy", () => {
 		const file = parsePolicy(
 			'version: 1\nrules:\n  - where: { section: "32", project: ["21", "22"] }\n    allow: [read]\n',
 		);
+
 		expect(file.rules[0]?.where?.project).toStrictEqual(["21", "22"]);
 	});
 });
@@ -247,6 +254,7 @@ describe("action patterns", () => {
 
 	it("lists every object the scopes name, once per rule and member", () => {
 		const named = referencesOf(policy).map((r) => `${r.rule}.${r.at}=${r.gid}`);
+
 		expect(named).toStrictEqual([
 			"1.where.team=11",
 			"2.where.project=21",

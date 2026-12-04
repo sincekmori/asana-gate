@@ -17,6 +17,7 @@ describe("agent skill", () => {
 		const committed = await Promise.all(
 			paths.map((path) => readFile(join(SKILL_DIR, path), "utf8")),
 		);
+
 		expect(Object.fromEntries(paths.map((path, index) => [path, committed[index]]))).toStrictEqual(
 			Object.fromEntries(files),
 		);

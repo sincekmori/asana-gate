@@ -51,6 +51,7 @@ describe("matchRoute", () => {
 		for (const gid of [".", "..", "%2E", "%2e%2E"]) {
 			expect(matchRoute("GET", `/users/${gid}`)).toBeUndefined();
 		}
+
 		expect(matchRoute("GET", "/users/a.b")).toMatchObject({ params: { user_gid: "a.b" } });
 	});
 });

@@ -45,6 +45,7 @@ describe("settings", () => {
 			managedDir: managed,
 			env: { ASANA_GATE_LOG_LEVEL: "error" },
 		});
+
 		expect(loaded.settings.log).toStrictEqual({
 			level: "error",
 			file: join(project, ".asana-gate", "logs", "gate.log"),
@@ -63,11 +64,14 @@ describe("settings", () => {
 		);
 		await writeFile(join(home, "settings.yaml"), "asana: { disable: [a_third_change] }\n");
 		const loaded = await loadSettings({ cwd: project, home, managedDir: managed, env: {} });
+
 		expect(loaded.settings.asana).toStrictEqual({
 			enable: ["ai_teammate_actors"],
 			disable: ["a_third_change"],
 		});
+
 		await writeFile(join(home, "settings.yaml"), "asana: { enable: [Not-A-Flag] }\n");
+
 		await expect(
 			loadSettings({ cwd: project, home, managedDir: managed, env: {} }),
 		).rejects.toThrow("a flag is lowercase letters, digits and underscores");
@@ -81,6 +85,7 @@ describe("settings", () => {
 			managedDir: managed,
 			env: { ASANA_GATE_LOG_LEVEL: "error" },
 		});
+
 		expect(loaded.origins.get("retries.max")).toBe(join(managed, "managed-settings.yaml"));
 		expect(loaded.origins.get("concurrency.writes")).toBe(
 			join(managed, "managed-settings.d", "10-writes.yaml"),
@@ -99,6 +104,7 @@ describe("settings", () => {
 			env: { ASANA_GATE_LOG_LEVEL: "error" },
 			flags: { retries: { max: 9 }, log: { level: "silent" } },
 		});
+
 		expect(loaded.settings.retries.max).toBe(1);
 		expect(loaded.settings.log.level).toBe("silent");
 		expect(loaded.origins.get("log.level")).toBe("flags");
@@ -110,10 +116,13 @@ describe("settings", () => {
 			join(project, ".asana-gate", "settings.local.yaml"),
 			"token: { command: 'cat ~/.secret' }\n",
 		);
+
 		await expect(
 			loadSettings({ cwd: project, home, managedDir: managed, env: {} }),
 		).rejects.toThrow(/token\.command may only be set/u);
+
 		await writeFile(join(home, "settings.yaml"), "retries: { maxWait: soon }\n");
+
 		await expect(loadSettings({ cwd: home, home, managedDir: managed, env: {} })).rejects.toThrow(
 			/settings\.yaml/u,
 		);
@@ -127,6 +136,7 @@ describe("settings", () => {
 			managedDir: join(root, "managed"),
 			env: {},
 		});
+
 		expect(loaded.settings.token).toStrictEqual({ env: "ASANA_ACCESS_TOKEN" });
 		expect(loaded.settings.concurrency).toStrictEqual({ reads: 50, writes: 15 });
 		expect(loaded.settings.mcp.transport).toBe("stdio");
@@ -145,6 +155,7 @@ describe("settings", () => {
 			managedDir: join(root, "managed"),
 			env: {},
 		});
+
 		expect(loaded.projectDir).toBeUndefined();
 		expect(loaded.origins.get("log.level")).toBe(join(home, "settings.yaml"));
 	});
@@ -163,6 +174,7 @@ describe("settings", () => {
 			managedDir: join(root, "managed"),
 			env: {},
 		});
+
 		expect(loaded.projectDir).toBeUndefined();
 	});
 
@@ -172,10 +184,13 @@ describe("settings", () => {
 		const dropIns = join(managed, "managed-settings.d");
 		await writeFile(dropIns, "");
 		const none = await loadSettings({ cwd: project, home, managedDir: managed, env: {} });
+
 		expect(none.settings.concurrency.writes).toBe(15);
+
 		await rm(dropIns);
 		// A link to itself: listing it fails (ELOOP) for root as for anyone, like an unreadable directory.
 		await symlink(dropIns, dropIns);
+
 		await expect(
 			loadSettings({ cwd: project, home, managedDir: managed, env: {} }),
 		).rejects.toThrow(/cannot read .*managed-settings\.d: ELOOP/u);

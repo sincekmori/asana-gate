@@ -46,13 +46,16 @@ describe("objects that live inside another", () => {
 		const { fake, gate } = setupGate(REDACTING);
 		const gid = report(fake);
 		const whole = await gate.execute({ method: "GET", path: "/projects/21" });
+
 		expect(data(whole.body).current_status).toMatchObject({ gid, title: "Blocked" });
 		expect(data(whole.body).current_status_update).toMatchObject({ gid, title: "Blocked" });
+
 		const selected = await gate.execute({
 			method: "GET",
 			path: "/projects/21",
 			query: { opt_fields: "current_status_update.title,current_status_update.text" },
 		});
+
 		expect(data(selected.body).current_status_update).toStrictEqual({ gid, title: "Blocked" });
 		expect(JSON.stringify([whole.body, selected.body])).not.toContain("the reason");
 	});
@@ -61,6 +64,7 @@ describe("objects that live inside another", () => {
 		const { fake, gate } = setupGate(HIDING);
 		report(fake);
 		const response = await gate.execute({ method: "GET", path: "/projects/21" });
+
 		expect(response.status).toBe(200);
 		expect(data(response.body)).toMatchObject({
 			current_status: null,
@@ -72,6 +76,7 @@ describe("objects that live inside another", () => {
 		const { fake, gate } = setupGate(REDACTING);
 		notify(fake);
 		const response = await gate.execute(notifications("story.text"));
+
 		expect(items(response.body)).toStrictEqual([{ gid: "601", story: { gid: "501" } }]);
 	});
 
@@ -79,6 +84,7 @@ describe("objects that live inside another", () => {
 		const { fake, gate } = setupGate(HIDING);
 		notify(fake);
 		const response = await gate.execute(notifications());
+
 		expect(items(response.body)).toMatchObject([{ gid: "601", story: null }]);
 	});
 
@@ -90,6 +96,7 @@ describe("objects that live inside another", () => {
 			path: "/projects/21",
 			query: { opt_fields: "current_status_update.text" },
 		});
+
 		expect(data(response.body).current_status_update).toStrictEqual({ gid });
 		expect(asked(fake, `GET /status_updates/${gid}`)).toBe(0);
 	});
@@ -101,6 +108,7 @@ describe("objects that live inside another", () => {
 		await gate.execute(notifications("story.text,story.target"));
 		const carried = loads();
 		await gate.execute(notifications("story.text"));
+
 		expect([carried, loads()]).toStrictEqual([0, 1]);
 	});
 });
@@ -113,6 +121,7 @@ describe("objects at workspace level", () => {
 			path: "/tasks/107",
 			query: { opt_fields: "assignee.name,tags.name" },
 		});
+
 		expect(data(response.body)).toMatchObject({
 			assignee: { gid: "51", name: "Me" },
 			tags: [{ gid: "41", name: "ai-ok" }],
@@ -126,6 +135,7 @@ describe("objects at workspace level", () => {
 			path: "/tasks/107",
 			query: { opt_fields: "assignee.name,assignee.email" },
 		});
+
 		expect(data(response.body).assignee).toStrictEqual({ gid: "51", name: "Me" });
 	});
 });

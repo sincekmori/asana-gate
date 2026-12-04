@@ -74,15 +74,19 @@ describe("confirmations over MCP", () => {
 			content: { confirm: true },
 		});
 		const result = await deleteTask(client);
+
 		expect([result.isError, asked(), deletes(fake)]).toStrictEqual([undefined, 1, 1]);
+
 		await close();
 	});
 
 	it("refuses with a 403 after one prompt when the person declines", async () => {
 		const { asked, client, close, fake } = await connect({ action: "decline" });
 		const result = await deleteTask(client);
+
 		expect(result.structuredContent?.status).toBe(403);
 		expect([asked(), deletes(fake)]).toStrictEqual([1, 0]);
+
 		await close();
 	});
 
@@ -93,7 +97,9 @@ describe("confirmations over MCP", () => {
 			method: "tools/call",
 			params: { name: "asana_delete_task", arguments: { task_gid: "101" }, inputResponses: forged },
 		});
+
 		expect([asked(), deletes(fake)]).toStrictEqual([1, 0]);
+
 		await close();
 	});
 });

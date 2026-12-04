@@ -22,6 +22,7 @@ async function compiled(): Promise<{ policy: Policy; asked: string[] }> {
 describe("a policy compiled for a client", () => {
 	it("asks Asana who the token belongs to, with the workspaces they are in, and nothing else", async () => {
 		const { policy, asked } = await compiled();
+
 		expect(policy.me).toStrictEqual({
 			gid: "51",
 			email: "me@acme.test",

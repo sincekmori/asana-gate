@@ -41,6 +41,7 @@ describe("agent wiring", () => {
 			mcpServers: { "asana-gate": { args: string[] } };
 		};
 		const settings = await readJson(join(project, ".claude", "settings.json"));
+
 		expect(written).toStrictEqual([
 			join(".claude", "skills", "asana-gate"),
 			join(".agents", "skills", "asana-gate"),
@@ -57,19 +58,24 @@ describe("agent wiring", () => {
 			expect.stringContaining("/sandbox"),
 			expect.stringMatching(/^vscode cannot be kept from reading files in the project/u),
 		]);
+
 		const copy = await readFile(
 			join(project, ".agents", "skills", "asana-gate", "SKILL.md"),
 			"utf8",
 		);
+
 		expect(copy).toContain(`version: "${version}"`);
 	});
 
 	it("audits a copy from another version and refreshes it when the server starts", async () => {
 		const project = await wired();
+
 		await expect(auditAgentFiles(project, version)).resolves.toStrictEqual([]);
+
 		const copy = join(project, ".claude", "skills", "asana-gate", "SKILL.md");
 		const text = await readFile(copy, "utf8");
 		await writeFile(copy, text.replace(`version: "${version}"`, 'version: "0.0.0-old"'));
+
 		await expect(auditAgentFiles(project, version)).resolves.toMatchObject([
 			{ level: "warning", text: expect.stringContaining("0.0.0-old") as string },
 		]);
@@ -87,6 +93,7 @@ describe("agent wiring", () => {
 			copy,
 			text.replace(`version: "${version}"`, 'version: "0.0.0-old"').replaceAll("\n", "\r\n"),
 		);
+
 		await expect(auditAgentFiles(project, version)).resolves.toMatchObject([
 			{ level: "warning", text: expect.stringContaining("0.0.0-old") as string },
 		]);
@@ -104,19 +111,25 @@ describe("agent wiring", () => {
 		);
 		await wireAgents(project, agentsNamed(["vscode"]), GATE);
 		const document = (await readJson(file)) as { mcpServers: Record<string, unknown> };
+
 		expect(Object.keys(document.mcpServers)).toStrictEqual(["other", "asana-gate"]);
 		expect(document.mcpServers.other).toStrictEqual({ url: "http://x/*y*/" });
+
 		const written = await readFile(file, "utf8");
+
 		// The server entry is added in place: the file's comments stay.
 		expect(written).toContain("// mine");
 		expect(written).toContain("/* end */");
+
 		await writeFile(file, written.replace("{", "{ // pinned\n"));
+
 		await expect(auditAgentFiles(project, version)).resolves.toStrictEqual([]);
 	});
 
 	it("leaves the project as it was when an agent file cannot be parsed, and check says so", async () => {
 		const project = await mkdtemp(join(tmpdir(), "asana-gate-agent-"));
 		await writeFile(join(project, ".mcp.json"), "{ not json");
+
 		await expect(wireAgents(project, agentsNamed(["claude-code"]), GATE)).rejects.toThrow(
 			/\.mcp\.json/u,
 		);
@@ -141,6 +154,7 @@ describe("agent wiring", () => {
 		const agents = agentsNamed(["claude-code"]);
 		await wireAgents(project, agents, GATE);
 		await wireAgents(project, agents, GATE);
+
 		await expect(readJson(file)).resolves.toStrictEqual({
 			permissions: {
 				deny: ["Read(./.env)", "Read(./.asana-gate/token)", "Read(~/.asana-gate/token)"],

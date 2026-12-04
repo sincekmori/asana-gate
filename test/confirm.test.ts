@@ -78,8 +78,11 @@ const acceptingAfter =
 describe("mcp confirmations", () => {
 	it("answers a modern call with an input_required elicitation until the person confirms", async () => {
 		const first = handlerFor("modern", contextWith(ASKED));
+
 		await expect(first(PENDING)).rejects.toBeInstanceOf(ElicitationNeededError);
+
 		const state = await stateOf(first);
+
 		expect(JSON.stringify(await resultOf(first))).toContain("task:delete on task 101");
 		await expect(retry(state, { action: "accept", content: { confirm: true } })).resolves.toBe(
 			true,
@@ -91,6 +94,7 @@ describe("mcp confirmations", () => {
 
 	it("refuses a modern call the person declined or cancelled, instead of asking again", async () => {
 		const state = await stateOf(handlerFor("modern", contextWith(ASKED)));
+
 		await expect(retry(state, { action: "decline" })).resolves.toBe(false);
 		await expect(retry(state, { action: "cancel" })).resolves.toBe(false);
 	});
@@ -103,7 +107,9 @@ describe("mcp confirmations", () => {
 				inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
 			}),
 		);
+
 		await expect(forged(PENDING)).rejects.toBeInstanceOf(ElicitationNeededError);
+
 		const state = await stateOf(handlerFor("modern", contextWith(ASKED)));
 		const other = PENDING.map((pending) => ({ ...pending, gid: "105" }));
 		const replayed = handlerFor(
@@ -114,6 +120,7 @@ describe("mcp confirmations", () => {
 				inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
 			}),
 		);
+
 		await expect(replayed(other)).rejects.toBeInstanceOf(ElicitationNeededError);
 	});
 
@@ -130,6 +137,7 @@ describe("mcp confirmations", () => {
 				}),
 				request,
 			);
+
 		await expect(answered(update)(PENDING)).resolves.toBe(true);
 		await expect(
 			answered({ ...update, body: { name: "something else" } })(PENDING),
@@ -145,18 +153,22 @@ describe("mcp confirmations", () => {
 			return Promise.resolve({ action: "accept", content: { confirm: true } });
 		};
 		const handler = handlerFor("legacy", contextWith({ elicitInput }));
+
 		await expect(handler(PENDING)).resolves.toBe(true);
 		expect(asked[0]).toMatchObject({ mode: "form" });
 		expect(JSON.stringify(asked[0])).toContain("task:delete");
+
 		const cancelled = handlerFor(
 			"legacy",
 			contextWith({ elicitInput: () => Promise.resolve({ action: "cancel" }) }),
 		);
+
 		await expect(cancelled(PENDING)).resolves.toBe(false);
 	});
 
 	it("waits minutes, not the SDK's default minute, for a legacy person to answer", async () => {
 		const slow = handlerFor("legacy", contextWith({ elicitInput: acceptingAfter(5 * 60_000) }));
+
 		await expect(slow(PENDING)).resolves.toBe(true);
 	});
 
@@ -165,6 +177,7 @@ describe("mcp confirmations", () => {
 			"legacy",
 			contextWith({ elicitInput: () => Promise.reject(new Error("no elicitation")) }),
 		);
+
 		await expect(unable(PENDING)).rejects.toMatchObject({ status: 428 });
 	});
 });
