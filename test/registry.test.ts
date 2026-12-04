@@ -11,6 +11,7 @@ import serverJson from "../scripts/generate-server.ts";
 describe("registry entry of the MCP server", () => {
 	it("is committed exactly as the generator renders it from package.json", async () => {
 		const committed = await readFile(join(import.meta.dirname, "..", "server.json"), "utf8");
+
 		expect(JSON.parse(committed)).toStrictEqual(serverJson());
 	});
 

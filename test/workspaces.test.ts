@@ -70,6 +70,7 @@ describe("a rule that names a workspace", () => {
 	it("decides the workspaces a list across them shows, one by one", async () => {
 		const { gate } = setupGate(READ_IN_ACME, { me: IN_TWO });
 		const response = await gate.execute({ method: "GET", path: "/workspaces" });
+
 		expect(items(response.body).map((workspace) => workspace.gid)).toStrictEqual(["1"]);
 	});
 
@@ -77,9 +78,12 @@ describe("a rule that names a workspace", () => {
 		const { gate } = setupGate(READ_IN_ACME, { me: IN_TWO });
 		// A custom field does not tell its workspace: one the list of workspace 1 brings is in it.
 		const listed = await gate.execute({ method: "GET", path: "/workspaces/1/custom_fields" });
+
 		expect(items(listed.body).map((field) => field.gid)).toStrictEqual(["61"]);
+
 		// Named by its gid alone it could be in workspace 2 as well, where nothing may be read.
 		const alone = await gate.execute({ method: "GET", path: "/custom_fields/61" });
+
 		expect(alone.status).toBe(404);
 		// With the token in workspace 1 alone, that is where it is.
 		await expect(statusOf(READ_IN_ACME, "/custom_fields/61", ME)).resolves.toBe(200);
@@ -89,6 +93,7 @@ describe("a rule that names a workspace", () => {
 		const policy = `${READ_ANYWHERE}${hiding("2")}`;
 		const { gate } = setupGate(policy, { me: IN_TWO });
 		const field = await gate.execute({ method: "GET", path: "/custom_fields/61" });
+
 		expect(field.status).toBe(404);
 		await expect(statusOf(policy, "/custom_fields/61", ME)).resolves.toBe(200);
 	});
@@ -101,6 +106,7 @@ describe("a rule that names a workspace", () => {
 			path: "/custom_fields",
 			body: { workspace: "1", name: "Size", resource_subtype: "text" },
 		});
+
 		expect(data(created.body).allowed_actions).toContain("custom_field:read");
 	});
 
@@ -112,12 +118,14 @@ describe("a rule that names a workspace", () => {
 			path: "/events",
 			query: { resource: "21", sync: "token-assignee" },
 		});
+
 		expect(JSON.stringify(changes.body)).toContain('"new_value":{"gid":"52"');
 		expect(JSON.stringify(changes.body)).not.toContain("Bob");
 	});
 
 	it("is above a rule that names none, and below one that names a team or a project", async () => {
 		const policy = `${READ_ANYWHERE}  - where: { workspace: "1" }\n    deny: [project:read]\n  - where: { project: "21" }\n    allow: [project:read]\n`;
+
 		await expect(statusOf(policy, "/projects/22")).resolves.toBe(404);
 		await expect(statusOf(policy, "/projects/21")).resolves.toBe(200);
 		await expect(statusOf(policy, "/projects/{gid}")).resolves.toBe(200);
@@ -163,13 +171,17 @@ describe("the workspace a tool means", () => {
 	it("is asked for by the server like any refusal, when a tool call names none of several", async () => {
 		const { client, fake, close } = await connectMcp(READ_ANYWHERE, { me: IN_TWO });
 		const refused = await callTool(client, "asana_list_tags", {});
+
 		expect(refused.isError).toBe(true);
 		expect(refused.structuredContent).toMatchObject({
 			errors: [{ message: "workspace: Missing input; name one of 1 (Acme), 2 (Other)" }],
 		});
 		expect(requests(fake)).toStrictEqual([]);
+
 		const listed = await callTool(client, "asana_list_tags", { workspace: "1" });
+
 		expect(listed.isError).not.toBe(true);
+
 		await close();
 	});
 });
@@ -184,6 +196,7 @@ describe("the policy init writes", () => {
 			},
 			{ workspace: { gid: "2", name: "Other" }, teams: [], projects: [] },
 		]);
+
 		expect(parsePolicy(text).rules).toStrictEqual([{ allow: ["read"] }]);
 		expect(text).toContain('  # - where: { workspace: "1" }\n');
 		expect(text).toContain('  # - where: { team: "11" } # Platform\n');

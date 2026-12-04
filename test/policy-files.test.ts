@@ -25,6 +25,7 @@ async function scaffold(): Promise<{ home: string; managedDir: string; projectDi
 describe("policy files", () => {
 	it("looks for the project's policy in the project, the working directory, the home and the managed place", async () => {
 		const place = await scaffold();
+
 		expect(policyCandidates(place, place.projectDir)).toStrictEqual([
 			join(place.projectDir, ".asana-gate", "policy.yaml"),
 			join(place.projectDir, "asana-gate.yaml"),
@@ -36,6 +37,7 @@ describe("policy files", () => {
 	it("adds the user's and the administrator's files as restrictions, never twice", async () => {
 		const place = await scaffold();
 		const project = join(place.projectDir, ".asana-gate", "policy.yaml");
+
 		await expect(policyFiles(place, project)).resolves.toStrictEqual([
 			{ path: project, role: "project" },
 			{ path: join(place.home, "policy.yaml"), role: "user" },

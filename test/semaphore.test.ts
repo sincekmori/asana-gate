@@ -23,16 +23,21 @@ describe("semaphore", () => {
 		const c = holder(semaphore, "c", order);
 		const releaseB = await b;
 		await Promise.resolve();
+
 		expect(order).toStrictEqual(["a", "b"]);
+
 		// A second release of the same slot frees nothing more.
 		releaseB();
 		releaseB();
 		const releaseC = await c;
 		const d = holder(semaphore, "d", order);
 		await Promise.resolve();
+
 		expect(order).toStrictEqual(["a", "b", "c"]);
+
 		releaseC();
 		await d;
+
 		expect(order).toStrictEqual(["a", "b", "c", "d"]);
 	});
 });

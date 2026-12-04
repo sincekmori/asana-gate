@@ -50,6 +50,7 @@ describe("batch", () => {
 			path: "/batch",
 			body: { actions: [create("one")] },
 		});
+
 		expect(response.status).toBe(200);
 		expect(sentActions(fake.calls)[0]?.data).toStrictEqual({
 			name: "[AI] one",
@@ -67,20 +68,27 @@ describe("batch", () => {
 			path: "/batch",
 			body: { actions: [create("a"), create("b"), create("c"), create("d")] },
 		});
+
 		expect(tooMany.status).toBe(429);
+
 		const two = await gate.execute({
 			method: "POST",
 			path: "/batch",
 			body: { actions: [create("a"), create("b")] },
 		});
+
 		expect(two.status).toBe(200);
+
 		const third = await gate.execute({
 			method: "POST",
 			path: "/batch",
 			body: { actions: [create("c")] },
 		});
+
 		expect(third.status).toBe(200);
+
 		const fourth = await gate.execute({ method: "POST", path: "/tasks", body: create("d").data });
+
 		expect(fourth.status).toBe(429);
 	});
 
@@ -96,6 +104,7 @@ describe("batch", () => {
 				],
 			},
 		});
+
 		expect(refused.status).toBe(404);
 		expect(message(refused.body)).toBe("actions[1]: task: Not a recognized ID: 103");
 	});
@@ -108,6 +117,7 @@ describe("batch", () => {
 			path: "/batch",
 			body: { actions: [create("one"), inner] },
 		});
+
 		expect(refused.status).toBe(400);
 		expect(message(refused.body)).toBe("actions[1]: a batch cannot hold another batch");
 		expect(sentActions(fake.calls)).toStrictEqual([]);
@@ -122,6 +132,7 @@ describe("batch", () => {
 			],
 			[["a", "b"], ["c", "d"], ["e"]],
 		);
+
 		expect(results.map((result) => (result as Body).status_code)).toStrictEqual([
 			200, 500, 500, 500, 200,
 		]);
@@ -144,8 +155,11 @@ describe("batch", () => {
 			},
 		});
 		const [action] = sentActions(fake.calls);
+
 		expect(action?.data).toStrictEqual({ limit: 5 });
+
 		const fields = (action?.options as Body | undefined)?.fields as string[];
+
 		expect(fields).toContain("notes");
 		expect(fields).toContain("memberships.project");
 	});
@@ -174,6 +188,7 @@ describe("limits and confirmations", () => {
 			gate.execute({ method: "DELETE", path: "/tasks/101" }, { confirm: slow }),
 			gate.execute({ method: "DELETE", path: "/tasks/105" }, { confirm: slow }),
 		]);
+
 		expect(results.map((result) => result.status).toSorted((a, b) => a - b)).toStrictEqual([
 			200, 429,
 		]);
@@ -191,12 +206,15 @@ describe("limits and confirmations", () => {
 				},
 			},
 		);
+
 		expect(declined.status).toBe(403);
 		expect(asked).toHaveLength(1);
+
 		const accepted = await gate.execute(
 			{ method: "DELETE", path: "/tasks/101" },
 			{ confirm: () => Promise.resolve(true) },
 		);
+
 		expect(accepted.status).toBe(200);
 	});
 });

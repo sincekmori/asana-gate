@@ -33,6 +33,7 @@ describe("lists of mixed types", () => {
 			path: "/workspaces/1/typeahead",
 			query: { resource_type: "task", query: "T" },
 		});
+
 		expect(items(response.body).map((task) => task.gid)).not.toContain("105");
 		expect(requests(fake)).toContain("GET /tasks/105");
 	});
@@ -44,6 +45,7 @@ describe("lists of mixed types", () => {
 			path: "/workspaces/1/typeahead",
 			query: { resource_type: "task", query: "T" },
 		});
+
 		expect(items(response.body).map((task) => task.gid)).toStrictEqual(["101", "105", "107"]);
 		expect(items(response.body)[0]).toMatchObject({ resource_type: "task", name: "T1" });
 		expect(requests(fake)).toStrictEqual(["GET /workspaces/1/typeahead"]);
@@ -57,6 +59,7 @@ describe("lists of mixed types", () => {
 			path: "/workspaces/1/typeahead",
 			query: { resource_type: "task", query: "T", opt_fields: "name" },
 		});
+
 		expect(items(response.body).map((task) => task.name)).toStrictEqual([
 			"T1",
 			"T5 done",
@@ -73,6 +76,7 @@ describe("lists of mixed types", () => {
 			path: "/workspaces/1/typeahead",
 			query: { resource_type: "task", query: "T" },
 		});
+
 		expect(items(response.body).map((task) => task.gid)).toStrictEqual(["101", "105", "107"]);
 		expect(requests(fake)).toStrictEqual([
 			"GET /workspaces/1/typeahead",
@@ -92,6 +96,7 @@ describe("lists of mixed types", () => {
 		const innerGid = String(data(inner.body).gid);
 		fake.api("POST", "/portfolios/81/addItem", { item: innerGid });
 		const response = await gate.execute({ method: "GET", path: "/portfolios/81/items" });
+
 		expect(items(response.body).map((item) => item.gid)).toStrictEqual(["21", "22", innerGid]);
 		// The projects' team, read to judge them, is not answered, so nothing is loaded to check it.
 		expect(requests(fake)).toStrictEqual(["GET /portfolios/81", "GET /portfolios/81/items"]);
@@ -104,6 +109,7 @@ describe("lists of mixed types", () => {
 			path: "/users/me/favorites",
 			query: { resource_type: "project", workspace: "1" },
 		});
+
 		expect(items(response.body).map((project) => project.gid)).toStrictEqual(["21"]);
 		expect(requests(fake)).toStrictEqual(["GET /users/me", "GET /users/me/favorites"]);
 	});

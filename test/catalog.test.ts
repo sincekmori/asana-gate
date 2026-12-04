@@ -63,6 +63,7 @@ describe("shipped json schemas", () => {
 	it.each(JSON_SCHEMA_FILES)("%s matches the schema generated from the code", async (file) => {
 		const committed = await readFile(join(import.meta.dirname, "..", file), "utf8");
 		const generated = JSON.stringify(jsonSchemaOf(file));
+
 		expect(JSON.parse(committed)).toStrictEqual(JSON.parse(generated));
 	});
 });
@@ -72,6 +73,7 @@ describe("asana headers", () => {
 		const changes = parseAsanaChange(
 			"name=new_user_task_lists;info=https://forum.asana.com/t/1, name=new_goal_memberships;info=https://forum.asana.com/t/2;affected=true",
 		);
+
 		expect(changes).toStrictEqual([
 			{ name: "new_user_task_lists", info: "https://forum.asana.com/t/1", affected: false },
 			{ name: "new_goal_memberships", info: "https://forum.asana.com/t/2", affected: true },
@@ -83,7 +85,9 @@ describe("asana headers", () => {
 		expect(parseRetryAfter("7")).toBe(7);
 		expect(parseRetryAfter(null)).toBeUndefined();
 		expect(parseRetryAfter("nonsense")).toBeUndefined();
+
 		const soon = parseRetryAfter(new Date(Date.now() + 30_000).toUTCString());
+
 		expect(soon).toBeGreaterThan(20);
 		expect(soon).toBeLessThanOrEqual(30);
 	});

@@ -22,6 +22,7 @@ describe("mcp server", () => {
 		await close();
 		const names = tools.map((t) => t.name);
 		const curated = names.slice(0, -3);
+
 		expect(names.slice(-3)).toStrictEqual([
 			"asana_request",
 			"asana_operations",
@@ -47,6 +48,7 @@ describe("mcp server", () => {
 		const { client, close } = await setup();
 		const { tools } = await client.listTools();
 		await close();
+
 		expect(tools.find((t) => t.name === "asana_get_task")?.annotations?.readOnlyHint).toBe(true);
 		expect(tools.find((t) => t.name === "asana_delete_task")?.annotations?.destructiveHint).toBe(
 			true,
@@ -57,8 +59,11 @@ describe("mcp server", () => {
 		const { client, close } = await setup();
 		const result = await call(client, "asana_get_task", { task_gid: "101" });
 		await close();
+
 		expect(result.isError).toBeUndefined();
+
 		const { data } = result.structuredContent as { data: Record<string, unknown> };
+
 		expect(data.name).toBe("T1");
 		expect(data.allowed_actions).toContain("task:update");
 	});
@@ -66,10 +71,13 @@ describe("mcp server", () => {
 	it("reports refusals as tool errors shaped like Asana responses", async () => {
 		const { client, close } = await setup();
 		const hidden = await call(client, "asana_get_task", { task_gid: "102" });
+
 		expect(hidden.isError).toBe(true);
 		expect(hidden.content[0]?.text).toContain("task: Not a recognized ID: 102");
+
 		const refused = await call(client, "asana_update_task", { task_gid: "105", completed: true });
 		await close();
+
 		expect(refused.isError).toBe(true);
 		expect(refused.structuredContent?.status).toBe(403);
 	});
@@ -88,6 +96,7 @@ describe("mcp server", () => {
 			data: { text: "a reply" },
 		});
 		await close();
+
 		expect(reply.isError).toBe(true);
 		expect(reply.content[0]?.text).toContain('Unrecognized key: "parent_comment"');
 		expect(generic.isError).toBe(true);
@@ -99,8 +108,11 @@ describe("mcp server", () => {
 		const { client, fake, close } = await setup();
 		const counted = await call(client, "asana_get_project_task_counts", { project_gid: "21" });
 		await close();
+
 		expect(fieldsSentTo(fake, "/task_counts")).toContain("num_incomplete_tasks");
+
 		const { data } = counted.structuredContent as { data: Record<string, unknown> };
+
 		expect(data.num_tasks).toBeTypeOf("number");
 	});
 
@@ -113,6 +125,7 @@ describe("mcp server", () => {
 		});
 		await close();
 		const { data } = read.structuredContent as { data: Record<string, { gid: string }[]> };
+
 		expect(data.comments?.map((comment) => comment.gid)).toStrictEqual(["501"]);
 		expect(data.subtasks?.map((subtask) => subtask.gid)).toStrictEqual(["104"]);
 	});
@@ -124,6 +137,7 @@ describe("mcp server", () => {
 			path: "/projects/21/sections",
 		});
 		await close();
+
 		expect(sections.isError).toBeUndefined();
 		expect((sections.structuredContent as { data: unknown[] }).data).toHaveLength(2);
 	});
@@ -134,6 +148,7 @@ describe("mcp server", () => {
 		const body = listed.structuredContent as {
 			operations: { operation_id: string; deprecated?: boolean; use?: string }[];
 		};
+
 		expect(
 			body.operations
 				.map((op) => [op.operation_id, op.deprecated, op.use])
@@ -142,6 +157,7 @@ describe("mcp server", () => {
 			["getProjectMembership", true, "getMembership"],
 			["getProjectMembershipsForProject", true, "getMemberships"],
 		]);
+
 		await close();
 	});
 
@@ -152,8 +168,10 @@ describe("mcp server", () => {
 			total: number;
 			operations: { action: string }[];
 		};
+
 		expect(body.total).toBeGreaterThanOrEqual(9);
 		expect(body.operations[0]?.action).toMatch(/^story:/u);
+
 		const allowed = await call(client, "asana_allowed_actions", {
 			resource_type: "task",
 			gid: "105",
@@ -162,13 +180,16 @@ describe("mcp server", () => {
 			allowed_actions: string[];
 			denied_actions: string[];
 		};
+
 		expect(explanation.denied_actions).toContain("task:update");
 		expect(explanation.allowed_actions).toContain("task:delete");
+
 		const invisible = await call(client, "asana_allowed_actions", {
 			resource_type: "task",
 			gid: "102",
 		});
 		await close();
+
 		expect(invisible.isError).toBe(true);
 	});
 
@@ -194,6 +215,7 @@ rules:
 			const answer = await call(client, "asana_allowed_actions", { resource_type: "project", gid });
 			return answer.structuredContent?.constraints;
 		};
+
 		// What a task made or changed in the project meets, as a request sends it.
 		await expect(constraintsAt("21")).resolves.toStrictEqual({
 			require: {
@@ -210,11 +232,13 @@ rules:
 		await expect(constraintsAt("22")).resolves.toStrictEqual({ redact: { task: ["notes"] } });
 		// Where no constraint is in force, the answer names none.
 		await expect(constraintsAt("23")).resolves.toBeUndefined();
+
 		await close();
 	});
 
 	it("tells the agent whom it acts as, showing the user's name and email as the policy would", async () => {
 		const scoped = `version: 1\nrules:\n  - allow: [workspace:read]\n  - where: { project: "21" }\n    allow: [read]\n`;
+
 		await expect(instructionsUnder()).resolves.toContain(
 			'the access token belongs to ("Me", me@acme.test, gid 51).',
 		);

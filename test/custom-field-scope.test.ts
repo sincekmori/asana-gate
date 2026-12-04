@@ -44,6 +44,7 @@ describe("a custom field scope", () => {
 		const refer = (fake: Fake): void => {
 			expect(customField(fake, "reference", { value: ["105", "21"] })).toBe(NEW_FIELD);
 		};
+
 		await expect(refusesDelete(policyFor(NEW_FIELD, "105"), refer)).resolves.toBe(true);
 		await expect(refusesDelete(policyFor(NEW_FIELD, "T5 done"), refer)).resolves.toBe(false);
 	});
@@ -52,6 +53,7 @@ describe("a custom field scope", () => {
 		const write = (fake: Fake): void => {
 			expect(customField(fake, "text", { value: "ready" })).toBe(NEW_FIELD);
 		};
+
 		await expect(refusesDelete(policyFor(NEW_FIELD, "ready"), write)).resolves.toBe(true);
 		await expect(refusesDelete(policyFor(NEW_FIELD, "other"), write)).resolves.toBe(false);
 	});

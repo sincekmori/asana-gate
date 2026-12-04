@@ -16,6 +16,7 @@ describe("the fields a response keeps", () => {
 	it("are the name alone in a list the caller names no fields for", async () => {
 		const { fake, gate } = setupGate(PROJECT_POLICY);
 		const response = await gate.execute({ method: "GET", path: "/projects/21/tasks" });
+
 		// The gate asked where every task is, to judge it, and answers none of that.
 		expect(fieldsSentTo(fake, "/projects/21/tasks")).toContain("memberships.project");
 		expect(items(response.body)).toStrictEqual([
@@ -31,6 +32,7 @@ describe("the fields a response keeps", () => {
 			path: "/projects/22/tasks",
 			query: { opt_fields: "completed,assignee.name" },
 		});
+
 		expect(items(response.body)).toStrictEqual([
 			{
 				gid: "107",
@@ -44,6 +46,7 @@ describe("the fields a response keeps", () => {
 	it("are those a list of its type shows by default, asked for with what the facts need", () => {
 		const shown = ["text", "resource_subtype", "created_at", "created_by", "type"];
 		const asked = askFor({ kind: "list", type: "story" }, [], () => ["target"]);
+
 		expect(asked).toStrictEqual({
 			optFields: [...shown, "target"],
 			response: { kind: "list", type: "story", selection: parseSelection(shown) },
@@ -53,6 +56,7 @@ describe("the fields a response keeps", () => {
 	it("name the type in a list of mixed types whose objects share their facts as well", () => {
 		const facts = { branches: [] };
 		const asked = askFor({ kind: "list", type: "mixed", facts }, ["name"], () => ["workspace"]);
+
 		// Shared facts spare what the objects' own would need, not the type each one is told by.
 		expect(asked.optFields).toStrictEqual(["name", "resource_type"]);
 	});
@@ -64,6 +68,7 @@ describe("the fields a response keeps", () => {
 			path: "/workspaces/1/typeahead",
 			query: { resource_type: "task", query: "T1" },
 		});
+
 		expect(items(response.body)).toStrictEqual([
 			{ gid: "101", name: "T1", resource_type: "task", allowed_actions: TASK_READ },
 		]);
@@ -79,12 +84,15 @@ describe("the fields a response keeps", () => {
 				query,
 			});
 		const named = await create({ opt_fields: "name" });
+
 		expect(data(named.body)).toStrictEqual({
 			gid: data(named.body).gid,
 			name: "new",
 			allowed_actions: ["task:read", "task:create"],
 		});
+
 		const whole = await create({});
+
 		expect(data(whole.body)).toMatchObject({ resource_type: "task", notes: "" });
 	});
 
@@ -95,6 +103,7 @@ describe("the fields a response keeps", () => {
 			path: "/batch",
 			body: { actions: [{ method: "get", relative_path: "/projects/22/tasks" }] },
 		});
+
 		expect(items(response.body).map((result) => (result.body as Body).data)).toStrictEqual([
 			[{ gid: "107", name: "T7 design", allowed_actions: TASK_READ }],
 		]);
@@ -107,6 +116,7 @@ describe("the fields a response keeps", () => {
 			path: "/projects/22/tasks",
 			query: { opt_fields: "this.name" },
 		});
+
 		// What Asana answers for such a field is not known, so nothing is cut.
 		expect(items(response.body)[0]).toHaveProperty("memberships");
 	});

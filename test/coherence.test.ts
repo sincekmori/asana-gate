@@ -51,9 +51,12 @@ describe("what a request learns from Asana", () => {
 			const response = await gate.execute({ method: "GET", path });
 			return data(response.body).parent;
 		};
+
 		await expect(parentOf()).resolves.toMatchObject({ gid: "101" });
+
 		// Somebody moves the parent into the hidden project.
 		moveParent(fake, "23");
+
 		await expect(parentOf()).resolves.toBeNull();
 	});
 
@@ -63,12 +66,15 @@ describe("what a request learns from Asana", () => {
 		const loader = new FactsLoader({ client: gate.client, policy: gate.policy, allFacts: true });
 		const first = await loader.load("task", "104");
 		await Promise.all([loader.load("task", "104"), loader.load("task", "104")]);
+
 		// A subtask's own fetch carries its parent's placement.
 		expect(requests(fake)).toStrictEqual(["GET /tasks/104"]);
 		expect(first?.facts.branches[0]?.project).toBe("21");
+
 		moveParent(fake, "22");
 		loader.forget();
 		const again = await loader.load("task", "104");
+
 		expect(again?.facts.branches[0]?.project).toBe("22");
 	});
 
@@ -79,6 +85,7 @@ describe("what a request learns from Asana", () => {
 			path: "/sections/31",
 			body: { name: "Next" },
 		});
+
 		expect(renamed.status).toBe(200);
 		// The section is placed by its project, before the write and after it.
 		expect(requests(fake)).toStrictEqual([
@@ -101,6 +108,7 @@ describe("what a request learns from Asana", () => {
 		};
 		// A value that names nothing asks for no definition.
 		await set(null);
+
 		expect(asked(fake, "GET /custom_fields/61")).toBe(0);
 		// Field 61 takes an option of its own, which only its definition tells from an object's gid.
 		await expect(set("71", "72")).resolves.toMatchObject({ status: 200 });
@@ -112,6 +120,7 @@ describe("the portfolios a policy names", () => {
 	it("are listed once for a request that places something, and again for the next", async () => {
 		const { fake, gate } = setupGate(WITH_PORTFOLIO);
 		const tasks = { method: "GET", path: "/projects/21/tasks" } as const;
+
 		await expect(gate.execute(tasks)).resolves.toMatchObject({ status: 200 });
 		expect(asked(fake, "GET /portfolios/81/items")).toBe(1);
 		await expect(gate.execute(tasks)).resolves.toMatchObject({ status: 200 });
@@ -121,9 +130,12 @@ describe("the portfolios a policy names", () => {
 	it("fail the request when Asana would not list one, and are empty when it is not there", async () => {
 		const limited = routed({ "/portfolios/91/items": () => json(429, { errors: [] }) });
 		const roots = new Set(["91"]);
+
 		await expect(new PortfolioIndex(limited).list(roots)).rejects.toMatchObject({ status: 429 });
+
 		const missing = routed({ "/portfolios/91/items": () => json(404, { errors: [] }) });
 		const index = await new PortfolioIndex(missing).list(roots);
+
 		expect(index.containing("21")).toStrictEqual(new Set());
 	});
 });
@@ -139,6 +151,7 @@ describe("probing an object of unknown type", () => {
 		const policy = compilePolicy(parsePolicy(POLICY), ME);
 		const loader = new FactsLoader({ client, policy });
 		const found = await loader.probe("61", ["goal", "section"]);
+
 		expect(found?.type).toBe("section");
 	});
 });

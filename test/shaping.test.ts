@@ -4,7 +4,6 @@
 import { describe, expect, it } from "vitest";
 
 import { type Body, data, type Fake, items, message, setupGate } from "./helpers/gate.ts";
-import { requests } from "./helpers/requests.ts";
 
 const POLICY = `
 version: 1
@@ -52,6 +51,7 @@ describe("nested references", () => {
 		const { fake, gate } = setupGate(POLICY);
 		const gid = createTask(fake, { parent: "102" });
 		const response = await gate.execute({ method: "GET", path: `/tasks/${gid}` });
+
 		expect(response.status).toBe(200);
 		expect(data(response.body).parent).toBeNull();
 	});
@@ -64,6 +64,7 @@ describe("nested references", () => {
 			path: `/tasks/${gid}`,
 			query: { opt_fields: "name,parent.name" },
 		});
+
 		expect(data(response.body).parent).toBeNull();
 	});
 
@@ -83,6 +84,7 @@ describe("nested references", () => {
 				],
 			},
 		});
+
 		expect(items(response.body)).toMatchObject([{ body: { data: { gid, parent: null } } }]);
 	});
 
@@ -95,6 +97,7 @@ describe("nested references", () => {
 			query: { opt_fields: "name,parent" },
 		});
 		const item = items(response.body).find((task) => task.gid === gid);
+
 		expect(item?.parent).toBeNull();
 		expect(JSON.stringify(response.body)).not.toMatch(/"(?:102|23|34)"/u);
 	});
@@ -108,6 +111,7 @@ describe("nested references", () => {
 			query: { opt_fields: "name,parent.name,parent.notes" },
 		});
 		const parent = data(response.body).parent as Body;
+
 		expect(parent).toMatchObject({ gid: "101", name: "T1" });
 		expect(parent).not.toHaveProperty("notes");
 	});
@@ -122,6 +126,7 @@ describe("nested references", () => {
 			const parent = createTask(fake, { tags: ["42"] });
 			const gid = createTask(fake, { parent, projects: [] });
 			const response = await gate.execute({ method: "GET", path: `/tasks/${gid}`, query });
+
 			expect(response.status).toBe(200);
 			expect(data(response.body).parent).toBeNull();
 		},
@@ -135,10 +140,13 @@ describe("nested references", () => {
     deny: [task:read]
 `);
 			const parent = createTask(fake);
+
 			expect(fake.api("POST", "/sections/32/addTask", { task: parent }).status).toBe(200);
+
 			// The subtask is in Backlog, where it is visible.
 			const gid = createTask(fake, { parent });
 			const response = await gate.execute({ method: "GET", path: `/tasks/${gid}`, query });
+
 			expect(response.status).toBe(200);
 			expect(data(response.body).parent).toBeNull();
 		},
@@ -154,6 +162,7 @@ describe("nested references", () => {
 			const parent = createTask(fake, { tags: ["41"] });
 			const gid = createTask(fake, { parent, projects: [] });
 			const response = await gate.execute({ method: "GET", path: `/tasks/${gid}`, query });
+
 			expect(data(response.body).parent).toMatchObject({ gid: parent });
 			expect(data(response.body).parent).not.toHaveProperty("name");
 		},
@@ -170,6 +179,7 @@ describe("nested references", () => {
 			const parent = createTask(fake, { parent: root, projects: [] });
 			const gid = createTask(fake, { parent, projects: [] });
 			const response = await gate.execute({ method: "GET", path: `/tasks/${gid}`, query });
+
 			expect(data(response.body).parent).toMatchObject({ gid: parent, name: "T new" });
 		},
 	);
@@ -185,6 +195,7 @@ describe("lists", () => {
 			path: "/projects/21/tasks",
 			query: { limit: "2" },
 		});
+
 		expect(items(response.body).map((task) => task.gid)).toStrictEqual(["101", gid]);
 	});
 
@@ -195,6 +206,7 @@ describe("lists", () => {
 			path: "/workspaces/1/typeahead",
 			query: { resource_type: "task", query: "T", opt_fields: "name" },
 		});
+
 		expect(items(response.body).map((task) => task.gid)).toStrictEqual(["101", "105", "107"]);
 	});
 
@@ -206,6 +218,7 @@ describe("lists", () => {
 			query: { opt_fields: "notes" },
 		});
 		const sent = fake.calls.at(-1)?.url.searchParams.get("opt_fields")?.split(",");
+
 		expect(sent).toContain("name");
 	});
 
@@ -217,6 +230,7 @@ rules:
     limit: { "task:read": { max: 1, per: 1h } }
 `);
 		const list = { method: "GET", path: "/projects/21/tasks" } as const;
+
 		await expect(gate.execute(list)).resolves.toMatchObject({ status: 200 });
 		await expect(gate.execute(list)).resolves.toMatchObject({ status: 429 });
 	});
@@ -228,65 +242,15 @@ rules:
 			path: "/workspaces/1/tasks/search",
 			query: { "projects.any": "23" },
 		});
+
 		expect(message(hidden.body)).toBe("project: Not a recognized ID: 23");
+
 		const access = await gate.execute({
 			method: "GET",
 			path: "/access_requests",
 			query: { target: "23" },
 		});
+
 		expect(message(access.body)).toBe("project: Not a recognized ID: 23");
-	});
-});
-
-describe("events", () => {
-	it("keeps deleted events of visible parents and clears changes naming hidden objects", async () => {
-		const { gate } = setupGate(POLICY);
-		const response = await gate.execute({
-			method: "GET",
-			path: "/events",
-			query: { resource: "21", sync: "token-more" },
-		});
-		const events = items(response.body);
-		expect(events.map((event) => (event.resource as Body).gid)).toStrictEqual([
-			"101",
-			"199",
-			"101",
-		]);
-		expect((events[2]?.change as Body | undefined)?.added_value).toBeNull();
-	});
-
-	it("clears a change naming a hidden object by the members the caller selects", async () => {
-		const { gate } = setupGate(POLICY);
-		const response = await gate.execute({
-			method: "GET",
-			path: "/events",
-			query: {
-				resource: "21",
-				sync: "token-more",
-				opt_fields: "resource.name,change.added_value.name",
-			},
-		});
-		const changes = items(response.body).map((event) => event.change as Body | undefined);
-		expect(changes.at(-1)?.added_value).toBeNull();
-	});
-
-	it("keeps a change naming an object at workspace level, as a visible object keeps what it names", async () => {
-		const { fake, gate } = setupGate(`
-version: 1
-rules:
-  - where: { project: "21" }
-    allow: [read]
-`);
-		const response = await gate.execute({
-			method: "GET",
-			path: "/events",
-			query: { resource: "21", sync: "token-assignee" },
-		});
-		expect(items(response.body).at(-1)?.change).toStrictEqual({
-			field: "assignee",
-			action: "changed",
-			new_value: { gid: "52", name: "Bob", resource_type: "user" },
-		});
-		expect(requests(fake).some((sent) => sent.includes("/users/"))).toBe(false);
 	});
 });

@@ -65,6 +65,7 @@ async function problems(rules: string, prepare?: (fake: Fake) => void): Promise<
 describe("the objects a policy names", () => {
 	it("are those of a scope and of the constraints, a custom field with the values written for it", () => {
 		const policy = compilePolicy(parsePolicy(withRules(CONSTRAINED)), ME);
+
 		expect(referencesOf(policy).map((reference) => described(reference))).toStrictEqual([
 			"where.project project 21",
 			"where.custom_field custom_field 61 71 72",
@@ -78,6 +79,7 @@ describe("the objects a policy names", () => {
 
 	it("exist where the policy says, or check reports them", async () => {
 		await expect(problems(CONSTRAINED)).resolves.toStrictEqual([]);
+
 		// A tag's gid where a project is named, a user nobody is, a section of another project.
 		const rules = `
   - where: { project: "41" }
@@ -87,6 +89,7 @@ describe("the objects a policy names", () => {
   - where: { project: "22", section: "31" }
     deny: [task:update]
 `;
+
 		await expect(problems(rules)).resolves.toStrictEqual([
 			"rules[1].where.project 41: not found (deleted, or not visible to this token)",
 			"rules[1].require.task.assignee 59: not found (deleted, or not visible to this token)",
@@ -104,6 +107,7 @@ describe("the objects a policy names", () => {
   - where: { workspace: "2", project: "21" }
     deny: [task:delete]
 `;
+
 		await expect(problems(rules)).resolves.toStrictEqual([
 			"rules[2].where.workspace 2: not found (deleted, or not visible to this token)",
 			"rules[2].where.project 21: not in the rule's workspace, so the rule never applies",
@@ -116,6 +120,7 @@ describe("the objects a policy names", () => {
     deny: [task:delete]
     apply: { task: { custom_fields: { "61": "73" } } }
 `;
+
 		await expect(problems(rules)).resolves.toStrictEqual([
 			'rules[1].where.custom_field 61: "AI" is none of the field\'s options (71 AI, 72 Human)',
 			'rules[1].apply.task.custom_fields 61: "73" is none of the field\'s options (71 AI, 72 Human)',
@@ -138,6 +143,7 @@ describe("the objects a policy names", () => {
 		const { fake, gate } = setupGate(withRules(CONSTRAINED));
 		const { policy } = gate;
 		await auditReferences({ policy, loader: new FactsLoader({ client: gate.client, policy }) });
+
 		// Field 61 is named in the scope and in a requirement, each with values.
 		expect(asked(fake, "GET /custom_fields/61")).toBe(1);
 	});
