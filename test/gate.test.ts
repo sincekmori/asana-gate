@@ -238,4 +238,22 @@ describe("gate", () => {
 			gate.execute({ method: "POST", path: "/tasks/107/stories", body: { text: "hi" } }),
 		).resolves.toMatchObject({ status: 403 });
 	});
+
+	it("lets a `fields` allowlist grant reacting to a story without editing it", async () => {
+		const { gate } = setupGate(
+			"version: 1\nrules:\n  - allow: [read]\n  - allow: [story:update]\n    fields: { story: [reactions] }\n",
+		);
+		const story = { method: "PUT", path: "/stories/501" } as const;
+		const reacted = await gate.execute({
+			...story,
+			body: { reactions: [{ emoji: "🎉", reacted: true }] },
+		});
+		const edited = await gate.execute({ ...story, body: { text: "edited" } });
+
+		expect(reacted.status).toBe(200);
+		expect([edited.status, message(edited.body)]).toStrictEqual([
+			403,
+			"asana-gate: updating story.text is not permitted here (allowed fields: reactions)",
+		]);
+	});
 });

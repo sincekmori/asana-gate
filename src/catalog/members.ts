@@ -66,6 +66,12 @@ const LINK_OPERATIONS: Partial<Record<Resource, readonly OperationId[]>> = {
 		"addDependentsForTask",
 		"removeDependentsForTask",
 	],
+	command_release: [
+		"addCommandReleaseDependencies",
+		"removeCommandReleaseDependencies",
+		"addCommandReleaseDependents",
+		"removeCommandReleaseDependents",
+	],
 };
 
 /** The members a `fields` allowlist of `resource` may name: its request members and those its link operations change. */

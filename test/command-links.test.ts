@@ -17,6 +17,10 @@ const commandGate = (policy: string): ReturnType<typeof setupGate> =>
 
 const gids = (body: Body): unknown[] => items(body).map((item) => item.gid);
 
+/** A policy under which release 25 changes only `members`. */
+const releaseFields = (members: string): string =>
+	`${ALL}  - where: { project: "25" }\n    allow: [command_release:update]\n    fields: { command_release: [${members}] }\n`;
+
 const UNLINK_24 = {
 	method: "POST",
 	path: "/command/releases/25/teamspaces/remove",
@@ -121,5 +125,87 @@ describe("linking a release to a teamspace", () => {
 			403,
 			"asana-gate: command_teamspace:update is not permitted on command_release 26",
 		]);
+	});
+});
+
+describe("making a release depend on another", () => {
+	const waitOn26 = {
+		method: "POST",
+		path: "/command/releases/25/dependencies/add",
+		body: { dependencies: ["26"] },
+	} as const;
+	const awaited = {
+		method: "POST",
+		path: "/command/releases/26/dependents/add",
+		body: { dependents: ["25"] },
+	} as const;
+
+	it("links both releases, each shown as the other's dependency or dependent", async () => {
+		const { gate } = commandGate(ALL);
+		const added = await gate.execute(waitOn26);
+
+		expect([added.status, data(added.body).dependencies]).toMatchObject([200, [{ gid: "26" }]]);
+
+		const other = await gate.execute({ method: "GET", path: "/command/releases/26" });
+
+		expect(data(other.body).dependents).toMatchObject([{ gid: "25" }]);
+
+		const removed = await gate.execute({
+			...awaited,
+			path: "/command/releases/26/dependents/remove",
+		});
+
+		expect([removed.status, data(removed.body).dependents]).toStrictEqual([200, []]);
+	});
+
+	it("updates the other release as well, whichever side the path names", async () => {
+		const { gate } = commandGate(
+			`${ALL}  - where: { project: "26" }\n    deny: [command_release:update]\n`,
+		);
+		const refusal = [
+			403,
+			"asana-gate: command_release:update is not permitted on command_release 26",
+		];
+		const added = await gate.execute(waitOn26);
+		const awaiting = await gate.execute(awaited);
+
+		expect([added.status, message(added.body)]).toStrictEqual(refusal);
+		expect([awaiting.status, message(awaiting.body)]).toStrictEqual(refusal);
+	});
+
+	it("drops a hidden release from the links shown, and answers one named as Asana answers an unknown gid", async () => {
+		const { fake, gate } = commandGate(
+			`${ALL}  - where: { project: "26" }\n    deny: [command_release:read]\n`,
+		);
+		fake.api("POST", "/command/releases/25/dependencies/add", { dependencies: ["26"] });
+		const shown = await gate.execute({ method: "GET", path: "/command/releases/25" });
+
+		expect([shown.status, data(shown.body).dependencies]).toStrictEqual([200, []]);
+
+		const refused = await gate.execute({
+			method: "POST",
+			path: "/command/releases/25/dependents/add",
+			body: { dependents: ["26"] },
+		});
+
+		expect([refused.status, message(refused.body)]).toStrictEqual([
+			404,
+			"release: Not a recognized ID: 26",
+		]);
+	});
+
+	it("holds the links to a `fields` allowlist of the release", async () => {
+		const named = commandGate(releaseFields("name"));
+		const refused = await named.gate.execute(waitOn26);
+
+		expect([refused.status, message(refused.body)]).toStrictEqual([
+			403,
+			"asana-gate: updating command_release.dependencies is not permitted here (allowed fields: name)",
+		]);
+
+		const linked = commandGate(releaseFields("dependencies"));
+		const added = await linked.gate.execute(waitOn26);
+
+		expect(added.status).toBe(200);
 	});
 });
