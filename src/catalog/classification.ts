@@ -1698,6 +1698,29 @@ const linkTeamspacesRule = actOn({
 });
 
 /**
+ * `POST /command/releases/{gid}/dependencies/add` and the like: the release
+ * and each release the body names are updated, as a task and the tasks it
+ * depends on are, since each gains or loses the other as a dependent or a
+ * dependency (Asana asks only to see the others).
+ */
+function releaseLinkRule(field: "dependencies" | "dependents"): OperationRule {
+	return actOn({
+		on: "command_release",
+		verb: "update",
+		also: [
+			{
+				field,
+				types: ["command_release"],
+				many: true,
+				actions: [actionOf("command_release", "update")],
+			},
+		],
+		response: "item",
+		shaping: "checked",
+	});
+}
+
+/**
  * `POST /command/releases/{gid}/teamspaces/remove`: the release and each
  * teamspace are updated, and the teamspaces' tickets leave the release, each
  * as a task leaves a project; one the policy hides refuses the request with
@@ -1944,6 +1967,10 @@ const RULES = {
 	getCommandRelease: getOne("command_release"),
 	updateCommandRelease: updateOne("command_release"),
 	deleteCommandRelease: deleteOne("command_release"),
+	addCommandReleaseDependencies: releaseLinkRule("dependencies"),
+	removeCommandReleaseDependencies: releaseLinkRule("dependencies"),
+	addCommandReleaseDependents: releaseLinkRule("dependents"),
+	removeCommandReleaseDependents: releaseLinkRule("dependents"),
 	addCommandReleaseTeamspaces: linkTeamspacesRule,
 	removeCommandReleaseTeamspaces: unlinkTeamspacesRule,
 	getCommandReleaseTickets: listUnder({ under: "command_release", items: "command_ticket" }),

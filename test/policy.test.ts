@@ -180,6 +180,18 @@ describe("constraint values and member names", () => {
 		expect(rule?.fields?.get("task")).toStrictEqual(new Set(["dependencies", "dependents"]));
 	});
 
+	it("accepts a release's dependencies and dependents and a story's reactions in `fields`", () => {
+		const compiled = compile(
+			"  - allow: [read]\n    fields: { command_release: [dependencies, dependents], story: [reactions] }\n",
+		);
+		const rule = compiled.rules.find((one) => one.fields !== undefined);
+
+		expect(rule?.fields?.get("command_release")).toStrictEqual(
+			new Set(["dependencies", "dependents"]),
+		);
+		expect(rule?.fields?.get("story")).toStrictEqual(new Set(["reactions"]));
+	});
+
 	it("refuses custom_fields that mix operators with fields, rather than drop either", () => {
 		expect(() =>
 			parsePolicy(

@@ -1670,6 +1670,9 @@ function commandHandlers(world: World): Partial<Record<OperationId, Handler>> {
 		assignee: task.assignee ?? null,
 		is_completed: task.completed === true,
 	});
+	/** The releases a release depends on are kept as the list `waits:<gid>`; its dependents are those whose list names it. */
+	const releasesNamed = (gids: readonly string[]): Json[] =>
+		gids.map((gid) => named("command_release", world.lookup("project", gid)));
 	const releaseView = (project: Json): Json => ({
 		gid: project.gid,
 		resource_type: "command_release",
@@ -1678,7 +1681,24 @@ function commandHandlers(world: World): Partial<Record<OperationId, Handler>> {
 		teamspaces: world
 			.listAt(`teamspaces:${String(project.gid)}`)
 			.map((gid) => named("command_teamspace", world.lookup("project", gid))),
+		dependencies: releasesNamed(world.listAt(`waits:${String(project.gid)}`)),
+		dependents: releasesNamed(
+			world
+				.listAt("command:release")
+				.filter((gid) => world.listAt(`waits:${gid}`).includes(String(project.gid))),
+		),
 	});
+	/** Marks each release of `waiting` as depending on each of `on` (`linked`), or no longer (`!linked`). */
+	const waitOn = (waiting: readonly string[], on: readonly string[], linked: boolean): void => {
+		for (const gid of waiting) {
+			const key = `waits:${gid}`;
+			const kept = world.listAt(key).filter((other) => !on.includes(other));
+			world.lists.set(key, linked ? [...kept, ...on] : kept);
+		}
+	};
+	/** The gids of the releases a body's `field` names, each a release or a 404. */
+	const releasesIn = (data: Json, field: string): string[] =>
+		gidsIn(data[field]).map((gid) => String(marked("release", "project", gid).gid));
 	const teamspaceView = (project: Json): Json => ({
 		gid: project.gid,
 		resource_type: "command_teamspace",
@@ -1788,6 +1808,26 @@ function commandHandlers(world: World): Partial<Record<OperationId, Handler>> {
 					);
 				}
 			}
+			return { one: releaseView(release) };
+		},
+		addCommandReleaseDependencies: ({ params, data }): Answer => {
+			const release = marked("release", "project", params.release_gid);
+			waitOn([String(release.gid)], releasesIn(data, "dependencies"), true);
+			return { one: releaseView(release) };
+		},
+		removeCommandReleaseDependencies: ({ params, data }): Answer => {
+			const release = marked("release", "project", params.release_gid);
+			waitOn([String(release.gid)], releasesIn(data, "dependencies"), false);
+			return { one: releaseView(release) };
+		},
+		addCommandReleaseDependents: ({ params, data }): Answer => {
+			const release = marked("release", "project", params.release_gid);
+			waitOn(releasesIn(data, "dependents"), [String(release.gid)], true);
+			return { one: releaseView(release) };
+		},
+		removeCommandReleaseDependents: ({ params, data }): Answer => {
+			const release = marked("release", "project", params.release_gid);
+			waitOn(releasesIn(data, "dependents"), [String(release.gid)], false);
 			return { one: releaseView(release) };
 		},
 		deleteCommandLabel: ({ params, query }): Answer => {

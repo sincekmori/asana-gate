@@ -143,6 +143,7 @@ Only its definition tells such a field from any other, so the gate reads the def
 Taking a local field off again (one outside the workspace's library, as a field defined in place on a project is) deletes it, as live checks showed, so that needs `custom_field:delete` as well; a library field needs only `custom_field_setting:delete`.
 Where a ticket is changes as a task's projects do: put into a teamspace or a release it needs `task:add_project` on its task and `command_ticket:create` where it lands, taken out of one `task:remove_project`, and either way `command_ticket:update` with `teamspace` or `releases` among its `fields` where a `fields` allowlist holds.
 Linking a release to a teamspace needs `command_teamspace:update` on the teamspace besides `command_release:update`, and so does putting a ticket into a release not linked to its teamspace yet, which links them; unlinking takes the teamspace's tickets out of the release, each as a task leaves a project, and a ticket the policy hides refuses it with a 403 on the release.
+Making a release depend on another, or another on it, needs `command_release:update` on both, since each gains or loses the other, as a task and the tasks it depends on need `task:update`; Asana itself asks only to see the other.
 A list of tickets filtered by release must name visible releases, and a coding agent session on a to-do needs its ticket visible too, since the agent works on the to-do in its ticket.
 
 **Explicit-only actions** move data out of Asana or out of asana-gate's control, so no group or wildcard grants them; a policy must spell them out: `webhook:create`, `webhook:update`, `export:create`, `organization_export:create`, `organization_export:read`, `audit_log:read`, and `command_coding_agent_session:create`, which hands a ticket or a to-do, and the repositories the request names, to a third-party coding agent.
@@ -155,7 +156,8 @@ Where a policy restricts rather than grants (`deny`, `confirm`, `limit`), groups
 
 `fields` on a rule grants `<resource>:update` limited to the listed members (plus the verb a member stands for, such as `task:complete` for `completed`).
 An update that touches any other member is refused with a 403 naming the member.
-A task's `dependencies` and `dependents`, which their own operations change (`addDependencies`, `removeDependents`, …), may be listed too.
+A task's or a release's `dependencies` and `dependents`, which their own operations change (`addDependencies`, `removeDependents`, `…/dependencies/add`, …), may be listed too.
+A story's `reactions` are members of its update as well, so `fields: { story: [reactions] }` lets an agent react to comments without editing them.
 It applies to updates only; creating an object is governed by `create` alone.
 
 ### Constraints
