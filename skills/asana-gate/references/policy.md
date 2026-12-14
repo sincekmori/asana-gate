@@ -86,7 +86,7 @@ For a create request, the filters see the object the request would create: its n
 A `custom_field` filter is written `{ "<field gid>": <value> }`, and a value is what the field holds: the gid of an option, of a user or of another object for a field that holds objects, and the text Asana displays for one that holds none (a text, a date, a number as its format shows it, such as `5.00`).
 
 Objects that are not tasks live where the object they belong to does.
-Stories, attachments and time entries follow their task (a story on a goal and an attachment on a project brief follow that instead); sections, project briefs, task templates and project memberships follow their project; status updates and memberships follow their project, portfolio or goal, and allocations, budgets and rates their project or portfolio.
+Stories, attachments and time entries follow their task (a story on a goal, and an attachment on a project or a project brief, follow that instead); sections, project briefs, task templates and project memberships follow their project; status updates and memberships follow their project, portfolio or goal, and allocations, budgets and rates their project or portfolio.
 A webhook follows the object it watches, which may be a task or a team as well.
 Project templates and team memberships follow their team, as does a goal that has one, and a goal relationship follows the goal it supports.
 Command's objects are Asana's own underneath: a teamspace and a release are projects, a ticket is a task in its teamspace and its releases, and a to-do is a subtask of its ticket, so each lives where that project or task does, and a `project` scope naming a teamspace or a release covers it and its tickets.

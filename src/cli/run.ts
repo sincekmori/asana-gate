@@ -9,7 +9,7 @@ import { answer } from "../mcp/tools.ts";
 import { type Command, commandHelp, findCommand, nounHelp } from "./commands.ts";
 import { cliConfirmHandler } from "./confirm.ts";
 import { type CommonOptions, GATED_OPTIONS, UsageError } from "./context.ts";
-import { coerce, parseArgsOptions } from "./flags.ts";
+import { coerce, fileNamesOf, parseArgsOptions } from "./flags.ts";
 import { renderBody, renderErrors } from "./output.ts";
 import { openGate } from "./policy.ts";
 import { createContext } from "./session.ts";
@@ -60,7 +60,9 @@ async function inputOf(
 		throw new UsageError(`unexpected argument "${positionals[positionalFlags.length] ?? ""}"`);
 	}
 	const flags = command.flags.filter((flag) => !flag.positional);
-	// `@file` names a file in the -C directory, where the command runs.
+	// Checked before a file is read, which may be large.
+	const fileNames = fileNamesOf(flags, values);
+	// `@file` and `--file` name a file in the -C directory, where the command runs.
 	const base = typeof values.directory === "string" ? values.directory : undefined;
 	const [fromPositionals, fromFlags] = await Promise.all([
 		Promise.all(positionalFlags.map((flag, index) => coerce(flag, positionals[index], base))),
@@ -74,6 +76,9 @@ async function inputOf(
 		if (fromFlags[index] !== undefined) {
 			input[flag.key] = fromFlags[index];
 		}
+	}
+	for (const [key, name] of Object.entries(fileNames)) {
+		input[key] ??= name;
 	}
 	const missing = command.flags.filter(
 		(flag) => flag.required && !flag.positional && input[flag.key] === undefined,
@@ -118,5 +123,5 @@ async function runCommand(noun: string, argv: readonly string[]): Promise<number
 	return runGated((policy) => command.spec.request(input, policy), values);
 }
 
-export { runCommand, runGated };
+export { inputOf, runCommand, runGated };
 export type { GatedOptions };
