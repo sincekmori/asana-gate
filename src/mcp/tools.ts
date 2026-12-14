@@ -4,6 +4,7 @@
 import * as z from "zod";
 
 import { ASANA_BATCH_ACTIONS, BATCH_LIMIT } from "../asana/client.ts";
+import { mediaTypeOf } from "../asana/media-types.ts";
 import { type QueryValue, renderQuery } from "../asana/query.ts";
 import { ruleFor } from "../catalog/classification.ts";
 import type { HttpMethod } from "../catalog/operation-spec.ts";
@@ -26,6 +27,14 @@ interface CliShape {
 	readonly positional?: readonly string[];
 	/** Flag names for input members whose key reads badly as a flag (`section_gid` → `section`). */
 	readonly flags?: Readonly<Record<string, string>>;
+	/**
+	 * A `--file <path>` flag that uploads a local file: its bytes, base64-encoded,
+	 * fill the `content` member, and its base name the `name` member unless that
+	 * is given. Only the command line has it, since a server must not read a
+	 * path its client names: that would let an agent send Asana any file the
+	 * server can read.
+	 */
+	readonly file?: { readonly content: string; readonly name: string };
 }
 
 /** A curated MCP tool: a schema plus the gated request it stands for. */
@@ -802,7 +811,8 @@ const TOOLS: readonly AnyToolSpec[] = [
 		operation: "getAttachmentsForObject",
 		cli: { noun: "attachment", verb: "list" },
 		title: "List attachments",
-		description: "Lists the attachments of a task or project brief.",
+		description:
+			"Lists the attachments of a task, a project (the files under Key resources) or a project brief.",
 		readOnly: true,
 		input: z.object({ parent: Gid, limit: Limit, offset: Offset, opt_fields: OptFields }),
 	}),
@@ -818,17 +828,26 @@ const TOOLS: readonly AnyToolSpec[] = [
 	tool({
 		name: "asana_create_attachment",
 		operation: "createAttachmentForObject",
-		cli: { noun: "attachment", verb: "create" },
+		cli: {
+			noun: "attachment",
+			verb: "create",
+			file: { content: "content_base64", name: "file_name" },
+		},
 		title: "Create attachment",
 		description:
-			"Attaches an external URL, or uploads a small file given as base64, to a task or project brief.",
+			"Attaches an external URL, or uploads a small file given as base64, to a task, a project (under Key resources) or a project brief.",
 		input: z.object({
 			parent: Gid,
 			url: z.url().optional().describe("External link to attach"),
 			name: z.string().optional().describe("Display name (required with url)"),
 			file_name: z.string().optional().describe("File name when uploading content"),
 			content_base64: z.string().optional().describe("File content, base64-encoded"),
-			content_type: z.string().optional().describe("MIME type of the uploaded content"),
+			content_type: z
+				.string()
+				.optional()
+				.describe(
+					"MIME type of the uploaded content (default: the one file_name's extension stands for, so that Asana can preview it)",
+				),
 		}),
 		request: (args) => {
 			const form = new FormData();
@@ -839,11 +858,8 @@ const TOOLS: readonly AnyToolSpec[] = [
 				form.set("name", args.name ?? args.url);
 			} else if (args.content_base64 !== undefined) {
 				const bytes = Buffer.from(args.content_base64, "base64");
-				form.set(
-					"file",
-					new Blob([bytes], { type: args.content_type ?? "application/octet-stream" }),
-					args.file_name ?? "attachment",
-				);
+				const type = args.content_type ?? mediaTypeOf(args.file_name) ?? "application/octet-stream";
+				form.set("file", new Blob([bytes], { type }), args.file_name ?? "attachment");
 			}
 			// The gate shapes and checks the members the form carries, then sends them as shaped.
 			const members =

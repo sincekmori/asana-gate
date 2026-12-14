@@ -30,6 +30,7 @@ asana-gate task move 1200000000000456 --section 1200000000000789
 asana-gate task comment 1200000000000456 --text "Done, see the attached diff."
 asana-gate task delete 1200000000000456
 asana-gate task create-many --tasks @tasks.json
+asana-gate attachment create --parent 1200000000000456 --file report.pdf
 asana-gate section create --project 1200000000000123 --name "Review"
 asana-gate find design --type project
 asana-gate api GET /tasks/1200000000000456 -q opt_fields=name,completed
@@ -38,6 +39,7 @@ asana-gate api POST /tasks -d '{"name": "Write docs", "projects": ["120000000000
 
 - The object a verb acts on is a positional argument; everything else is a flag named after the API member (`--due-on` for `due_on`).
 - Booleans are switches (`--completed`, `--no-completed`); lists take comma-separated values or repeated flags; `--custom-fields`, `--tasks` and other objects take JSON, inline, from a file (`@tasks.json`, relative to `-C`) or from standard input (`-`); `null` clears a member that allows it.
+- `attachment create --file <path>` uploads a local file (relative to `-C`, up to Asana's 100MB) under its own name and with the media type its extension stands for, so that Asana can preview it; the MCP tool takes the content as base64 instead, since a server that read the paths its client names would let an agent send Asana any file the server can read.
 - Lists print as tables with a hint for the next page, objects as `key: value` lines; `--json` prints the response body as Asana returns it, which `api` always does.
 - When the policy wants an action confirmed, the command asks on the terminal; `--yes` (`-y`) confirms in scripts, and a non-interactive run without it is refused.
 - Exit codes: 0 on success, 1 when Asana or the policy refuses the request, 2 for a usage error.

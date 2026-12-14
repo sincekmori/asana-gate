@@ -73,7 +73,9 @@ function resourceTable(): string {
 function flagRow(flag: FlagSpec): string {
 	const form = `\`${flagForm(flag)}\`${flag.positional ? " (positional)" : ""}`;
 	const meaning = [flag.description, ...flagNotes(flag)].filter((part) => part !== "").join("; ");
-	return `| \`${flag.key}\` | ${form} | ${flag.required ? "yes" : "no"} | ${meaning} |`;
+	// A `--file` flag fills an input member the tool takes another way, so it has none of its own.
+	const input = flag.kind === "file" ? "(command line only)" : `\`${flag.key}\``;
+	return `| ${input} | ${form} | ${flag.required ? "yes" : "no"} | ${meaning} |`;
 }
 
 function toolsReference(): string {

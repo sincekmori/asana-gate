@@ -35,6 +35,16 @@ const linkRequest = (parent: string, name: string, policy: Policy): GateRequest 
 		policy,
 	);
 
+/** The media type asana_create_attachment uploads a file with, given `input` besides its content. */
+function uploadTypeOf(input: Record<string, unknown>, policy: Policy): string {
+	const file = requestOf(
+		"asana_create_attachment",
+		{ parent: "101", content_base64: "aGk=", ...input },
+		policy,
+	).multipart?.get("file");
+	return file instanceof Blob ? file.type : "";
+}
+
 /** The status of a GET of `path`. */
 async function statusOf(gate: ReturnType<typeof setupGate>["gate"], path: string): Promise<number> {
 	const response = await gate.execute({ method: "GET", path });
@@ -56,6 +66,38 @@ describe("attachments", () => {
 
 		expect(response.status).toBe(201);
 		expect(fake.calls.find((call) => call.method === "POST")?.form?.name).toBe("[AI] doc");
+	});
+
+	it("lists and adds the files under a project's Key resources as that project's policy says", async () => {
+		const { fake, gate } = setupGate(POLICY);
+
+		await expect(statusOf(gate, "/attachments?parent=21")).resolves.toBe(200);
+
+		const added = await gate.execute(linkRequest("22", "spec", gate.policy));
+
+		expect(added.status).toBe(201);
+		expect(fake.calls.find((call) => call.method === "POST")?.form).toMatchObject({
+			parent: "22",
+			name: "[AI] spec",
+		});
+
+		const refused = await gate.execute(linkRequest("23", "spec", gate.policy));
+
+		expect(refused.status).toBe(403);
+		expect(message(refused.body)).toBe(
+			"asana-gate: attachment:create is not permitted on project 23",
+		);
+	});
+
+	it("uploads a file with the media type its name stands for unless one is given", () => {
+		const { gate } = setupGate(POLICY);
+		const typeOf = (input: Record<string, unknown>): string => uploadTypeOf(input, gate.policy);
+
+		expect(typeOf({ file_name: "chart.PNG" })).toBe("image/png");
+		expect(typeOf({ file_name: "chart.png", content_type: "text/plain" })).toBe("text/plain");
+		expect(typeOf({ file_name: "notes.constructor" })).toBe("application/octet-stream");
+		expect(typeOf({ file_name: "png" })).toBe("application/octet-stream");
+		expect(typeOf({})).toBe("application/octet-stream");
 	});
 });
 

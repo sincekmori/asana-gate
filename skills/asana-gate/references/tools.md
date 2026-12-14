@@ -385,7 +385,7 @@ Command line: `asana-gate comment delete <story_gid>`
 
 ## `asana_list_attachments` — List attachments (read-only)
 
-Lists the attachments of a task or project brief.
+Lists the attachments of a task, a project (the files under Key resources) or a project brief.
 
 Command line: `asana-gate attachment list`
 
@@ -409,18 +409,19 @@ Command line: `asana-gate attachment get <attachment_gid>`
 
 ## `asana_create_attachment` — Create attachment
 
-Attaches an external URL, or uploads a small file given as base64, to a task or project brief.
+Attaches an external URL, or uploads a small file given as base64, to a task, a project (under Key resources) or a project brief.
 
 Command line: `asana-gate attachment create`
 
-| Input            | Command-line form           | Required | Meaning                           |
-| ---------------- | --------------------------- | -------- | --------------------------------- |
-| `parent`         | `--parent <string>`         | yes      |                                   |
-| `url`            | `--url <string>`            | no       | External link to attach           |
-| `name`           | `--name <string>`           | no       | Display name (required with url)  |
-| `file_name`      | `--file-name <string>`      | no       | File name when uploading content  |
-| `content_base64` | `--content-base64 <string>` | no       | File content, base64-encoded      |
-| `content_type`   | `--content-type <string>`   | no       | MIME type of the uploaded content |
+| Input               | Command-line form           | Required | Meaning                                                                                                             |
+| ------------------- | --------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------- |
+| `parent`            | `--parent <string>`         | yes      |                                                                                                                     |
+| `url`               | `--url <string>`            | no       | External link to attach                                                                                             |
+| `name`              | `--name <string>`           | no       | Display name (required with url)                                                                                    |
+| `file_name`         | `--file-name <string>`      | no       | File name when uploading content                                                                                    |
+| `content_base64`    | `--content-base64 <string>` | no       | File content, base64-encoded                                                                                        |
+| `content_type`      | `--content-type <string>`   | no       | MIME type of the uploaded content (default: the one file_name's extension stands for, so that Asana can preview it) |
+| (command line only) | `--file <path>`             | no       | Local file to upload in place of --content-base64, relative to -C; it keeps its name unless --file-name is given    |
 
 ## `asana_delete_attachment` — Delete attachment (destructive)
 

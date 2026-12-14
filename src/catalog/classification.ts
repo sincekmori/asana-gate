@@ -213,6 +213,8 @@ async function writeCheck(
 }
 
 const EVENT_TYPES: readonly Resource[] = ["project", "task", "goal", "portfolio", "section"];
+/** What an attachment may be on, the likely first (a hit on the first type costs one request). */
+const ATTACHMENT_PARENTS: readonly Resource[] = ["task", "project", "project_brief"];
 const WEBHOOK_TYPES: readonly Resource[] = [
 	"project",
 	"task",
@@ -1910,17 +1912,16 @@ const RULES = {
 		field: "parent",
 		types: ["project", "portfolio"],
 	}),
-	// Attachments
-	getAttachmentsForObject: listBy(
-		"attachment",
-		[{ query: "parent", types: ["task", "project_brief"] }],
-		{ required: true, shared: true },
-	),
+	// Attachments: a project's are the files under Key resources in its Overview.
+	getAttachmentsForObject: listBy("attachment", [{ query: "parent", types: ATTACHMENT_PARENTS }], {
+		required: true,
+		shared: true,
+	}),
 	createAttachmentForObject: onBody({
 		resource: "attachment",
 		verb: "create",
 		field: "parent",
-		types: ["task", "project_brief"],
+		types: ATTACHMENT_PARENTS,
 		shared: true,
 	}),
 	// Audit log API

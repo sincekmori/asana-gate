@@ -63,6 +63,7 @@ asana-gate task move 1200000000000456 --section 1200000000000789
 asana-gate task comment 1200000000000456 --text "Done, see the attached diff."
 asana-gate task delete 1200000000000456 --yes                            # confirms non-interactively
 asana-gate task create-many --tasks @tasks.json                          # up to {{BATCH_LIMIT}} at once; also inline JSON or - for stdin
+asana-gate attachment create --parent 1200000000000456 --file report.pdf # uploads a local file, up to 100MB
 asana-gate find design --type project
 asana-gate api GET /tasks/1200000000000456 -q opt_fields=name,completed
 asana-gate api POST /tasks -d '{"name": "Write docs", "projects": ["1200000000000123"]}'
