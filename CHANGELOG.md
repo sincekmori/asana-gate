@@ -1,5 +1,19 @@
 # asana-gate
 
+## 0.10.0
+
+### Minor Changes
+
+- 7b7be74: Command's new membership operations go through the gate as the resource `command_membership`: a membership lives in the teamspace, the release or the ticket it is on, and Asana answers it as a membership, so each action needs the action of the same verb on `membership` as well (`command_membership:create` needs `membership:create`), and what a policy says of a membership's members holds for it.
+  A ticket's members are its task's followers too, so adding or removing one needs `task:update` on the ticket as well, as adding or removing a follower does.
+- 7b7be74: Adding dependencies or dependents with Asana's new `dependency_type` passes a `fields` allowlist that names `dependencies` or `dependents`, since the type describes the new links rather than another member of the task.
+  `asana_add_task_dependencies` and `asana_add_task_dependents` take `dependency_type` (`--dependency-type` on the command line).
+- 7b7be74: A Command ticket may be named by its short ID (`ENG-42`) where Command now takes one, with the `workspace` it is in, which the policy must show: the gate looks the ticket up there, then judges and sends the request as one naming its gid, and the short ID of a ticket the policy hides answers like one that names nothing.
+
+### Patch Changes
+
+- 5c0d2f0: chore: refresh the Asana OpenAPI snapshots
+
 ## 0.9.0
 
 ### Minor Changes
