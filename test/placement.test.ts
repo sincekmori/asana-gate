@@ -270,11 +270,12 @@ rules:
 `);
 
 		await expect(gate.authorize(link("104"))).resolves.toBeDefined();
+		// The type of the new links describes the change of the member; it is no member itself.
 		await expect(
 			gate.authorize({
 				method: "POST",
 				path: "/tasks/101/addDependents",
-				body: { dependents: ["104"] },
+				body: { dependents: ["104"], dependency_type: "start_to_start" },
 			}),
 		).resolves.toBeDefined();
 		await expect(

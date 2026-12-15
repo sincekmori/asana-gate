@@ -145,6 +145,10 @@ const SortBy = z.enum(["due_date", "created_at", "completed_at", "likes", "modif
 const TaskSubtype = z.enum(["default_task", "milestone", "approval"]);
 const PrivacySetting = z.enum(["public_to_workspace", "private_to_team", "private"]);
 const AccessLevel = z.enum(["admin", "editor", "commenter", "viewer"]);
+const DependencyType = z
+	.enum(["finish_to_start", "finish_to_finish", "start_to_start", "start_to_finish"])
+	.optional()
+	.describe("The type of the new links (default: finish_to_start); existing ones keep theirs");
 const StatusType = z.enum([
 	"on_track",
 	"at_risk",
@@ -714,7 +718,11 @@ const TOOLS: readonly AnyToolSpec[] = [
 		title: "Add task dependencies",
 		description: "Marks tasks this task depends on; every referenced task must be visible.",
 		idempotent: true,
-		input: z.object({ task_gid: Gid, dependencies: GidList.min(1) }),
+		input: z.object({
+			task_gid: Gid,
+			dependencies: GidList.min(1),
+			dependency_type: DependencyType,
+		}),
 	}),
 	tool({
 		name: "asana_remove_task_dependencies",
@@ -732,7 +740,7 @@ const TOOLS: readonly AnyToolSpec[] = [
 		title: "Add task dependents",
 		description: "Marks tasks that depend on this task; every referenced task must be visible.",
 		idempotent: true,
-		input: z.object({ task_gid: Gid, dependents: GidList.min(1) }),
+		input: z.object({ task_gid: Gid, dependents: GidList.min(1), dependency_type: DependencyType }),
 	}),
 	tool({
 		name: "asana_remove_task_dependents",

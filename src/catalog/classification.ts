@@ -29,12 +29,14 @@ import {
 	type ResponsePlan,
 	type Target,
 } from "../gate/plan.ts";
-import { isHttpMethod, matchRoute } from "../gate/router.ts";
+import { fillPath, isHttpMethod, matchRoute } from "../gate/router.ts";
 import { askFor, requestedFields } from "../gate/selection.ts";
 import type { Named } from "../gate/shape.ts";
+import { withTicketGid } from "../gate/short-ids.ts";
 import { textsOf } from "../policy/constraints.ts";
 import { type Branch, type Facts, isVisible, type ObjectState } from "../policy/evaluate.ts";
 import { isGid } from "../policy/schema.ts";
+import { linkedMember } from "./members.ts";
 import { type ObjectOperationId, objectOperationOf } from "./object-operations.ts";
 import type { OperationSpec } from "./operation-spec.ts";
 import { type OperationId, OPERATIONS } from "./operations.gen.ts";
@@ -44,7 +46,7 @@ import {
 	FIELD_VERBS,
 	membersUnderneath,
 	type Resource,
-	UNDERLYING,
+	UNDERNEATH,
 	type Verb,
 } from "./resources.ts";
 
@@ -163,7 +165,7 @@ function updateCheck(
 	}
 	// Through Command, a member that stands for one with a verb of its own on the object underneath
 	// needs that verb as well (a ticket's `assignee`, `task:assign`).
-	const underlying = UNDERLYING[resource];
+	const underlying = UNDERNEATH[resource];
 	const beneath = underlying === undefined ? {} : (FIELD_VERBS[underlying] ?? {});
 	for (const key of Object.keys(body)) {
 		for (const member of membersUnderneath(resource, key)) {
@@ -190,6 +192,16 @@ function updateCheck(
  */
 type Shaping = "shaped" | "checked" | "derived" | "opaque";
 
+/**
+ * The members a request that is checked rather than shaped changes, with
+ * their values: for a link operation, the member it changes alone, since the
+ * rest of its body describes that change (the type of new dependencies).
+ */
+function changedBy(ctx: PlanContext): Readonly<Record<string, unknown>> {
+	const member = linkedMember(ctx.operationId);
+	return member === undefined ? ctx.body : { [member]: ctx.body[member] };
+}
+
 /** What a request must pass to act on `target`; creates and updates come with their body shaped by the policy. */
 async function writeCheck(
 	ctx: PlanContext,
@@ -202,7 +214,7 @@ async function writeCheck(
 		return { check: plain };
 	}
 	if (shaping === "checked") {
-		return { check: verb === "update" ? updateCheck(target, resource, ctx.body) : plain };
+		return { check: verb === "update" ? updateCheck(target, resource, changedBy(ctx)) : plain };
 	}
 	const data = await ctx.shape(target.facts, {
 		resource,
@@ -1010,6 +1022,16 @@ async function planBatchAction(
 	// action's fields, so the caller's and the gate's arrive in one list.
 	const { opt_fields: dataFields, ...readData } = reads ? data : {};
 	const query = Object.fromEntries(Object.entries(readData).map(([k, v]) => [k, String(v)]));
+	// A ticket named by its short ID is judged, and sent, as the ticket it names.
+	const params = await withTicketGid({
+		spec: match.spec,
+		params: match.params,
+		query,
+		policy: ctx.policy,
+		loader: ctx.loader,
+	}).catch((error: unknown) => {
+		throw inAction(error, index);
+	});
 	const options = isObject(action.options) ? action.options : {};
 	const requested = requestedFields(
 		dataFields,
@@ -1019,7 +1041,7 @@ async function planBatchAction(
 		.planSub({
 			operationId: match.operationId,
 			spec: match.spec,
-			params: match.params,
+			params,
 			// The read's fields, which a GET by gid answers with.
 			query: requested.length > 0 ? { ...query, opt_fields: requested.join(",") } : query,
 			body: reads ? {} : data,
@@ -1042,6 +1064,7 @@ async function planBatchAction(
 		plan: { ...plan, response },
 		action: {
 			...action,
+			...(params !== match.params && { relative_path: fillPath(match.spec.path, params) }),
 			...(sent !== undefined && { data: sent }),
 			options: { ...options, ...(optFields && { fields: optFields }) },
 		},
@@ -1792,6 +1815,71 @@ const deleteLabelRule = make(
 	},
 );
 
+// Command memberships: Asana answers them as memberships, of the project or
+// the task underneath their teamspace, release or ticket, and each lives in
+// that parent as a membership lives in its own (UNDERNEATH in resources.ts).
+// A ticket's members are its task's followers too: Asana makes a user it adds
+// a follower and takes them off the followers with the membership, so adding
+// or removing one needs `task:update` there, as adding or removing a
+// follower does.
+
+/** What a Command membership is on, the likely first (a hit on the first type costs one request). */
+const COMMAND_MEMBERSHIP_PARENTS: readonly Resource[] = [
+	"command_teamspace",
+	"command_release",
+	"command_ticket",
+];
+
+/** `POST /command/memberships`: on the teamspace, release or ticket `parent` names. */
+const createCommandMembershipRule = make(
+	{ resource: "command_membership", verb: "create", scope: "body" },
+	async (ctx) => {
+		const parent = await ctx.probe(ctx.bodyGid("parent"), COMMAND_MEMBERSHIP_PARENTS);
+		const { check, data } = await writeCheck(ctx, parent, {
+			resource: "command_membership",
+			verb: "create",
+		});
+		const followers: Check[] =
+			parent.type === "command_ticket"
+				? [{ target: parent, actions: [actionOf("task", "update")] }]
+				: [];
+		return {
+			checks: [check, ...followers],
+			...(data && { data }),
+			response: responseOf("item", "command_membership", judgedOn(parent, true)),
+		};
+	},
+);
+
+/**
+ * `DELETE /command/memberships/{gid}`: a ticket's membership, or one whose
+ * parent cannot be told, also needs `task:update`, checked on the
+ * membership, whose facts are its parent's, so that a refusal names no
+ * ticket the policy hides.
+ */
+const deleteCommandMembershipRule = make(
+	{ resource: "command_membership", verb: "delete", scope: "path" },
+	async (ctx) => {
+		const target = await ctx.anchor("command_membership", pathGid(ctx));
+		const ref = refOf(target.object?.parent);
+		const parent =
+			ref === undefined ? undefined : await ctx.loader.loadRef(ref, COMMAND_MEMBERSHIP_PARENTS);
+		const followers = parent === undefined || parent.type === "command_ticket";
+		return {
+			checks: [
+				{
+					target,
+					actions: [
+						actionOf("command_membership", "delete"),
+						...(followers ? [actionOf("task", "update")] : []),
+					],
+				},
+			],
+			response: RAW,
+		};
+	},
+);
+
 /**
  * `POST /command/coding_agent_sessions`: the session lives on the ticket or
  * the to-do it runs on, which for a to-do is worked on in its ticket, so the
@@ -1947,6 +2035,16 @@ const RULES = {
 		response: "list",
 		scope: "filter",
 	}),
+	// Command memberships
+	getCommandMemberships: listBy(
+		"command_membership",
+		[{ query: "parent", types: COMMAND_MEMBERSHIP_PARENTS }],
+		{ required: true, shared: true },
+	),
+	createCommandMembership: createCommandMembershipRule,
+	getCommandMembership: getOne("command_membership"),
+	updateCommandMembership: updateOne("command_membership"),
+	deleteCommandMembership: deleteCommandMembershipRule,
 	// Command labels
 	createCommandLabel: onBody({
 		resource: "command_label",

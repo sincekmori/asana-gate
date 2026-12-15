@@ -9,7 +9,7 @@ import type { HttpMethod } from "../catalog/operation-spec.ts";
 import {
 	membersUnderneath,
 	type Resource,
-	UNDERLYING,
+	UNDERNEATH,
 	underlyingAction,
 } from "../catalog/resources.ts";
 import type { Logger } from "../log.ts";
@@ -55,6 +55,7 @@ import {
 import { fillPath, matchRoute, type RouteMatch } from "./router.ts";
 import { askFor, cut, pick, requestedFields, type Selection } from "./selection.ts";
 import { redactObject } from "./shape.ts";
+import { withTicketGid } from "./short-ids.ts";
 
 /** A request to pass through the gate. */
 interface GateRequest {
@@ -298,15 +299,25 @@ class Passage {
 
 	/** Classifies and plans a request without sending it; throws a {@link GateError} when it is refused. */
 	public async plan(request: GateRequest): Promise<Planned> {
-		const match = matchRoute(request.method, request.path);
-		if (match === undefined) {
+		const route = matchRoute(request.method, request.path);
+		if (route === undefined) {
 			throw noRoute();
 		}
+		const query = withOptionFields(parseQuery(request.query, request.path), request.body);
+		// A ticket named by its short ID is judged, and sent, as the ticket it names.
+		const params = await withTicketGid({
+			spec: route.spec,
+			params: route.params,
+			query,
+			policy: this.policy,
+			loader: this.loader,
+		});
+		const match = { ...route, params };
 		const context = createPlanContext({
 			operationId: match.operationId,
 			spec: match.spec,
-			params: match.params,
-			query: withOptionFields(parseQuery(request.query, request.path), request.body),
+			params,
+			query,
 			body: dataOf(request.body),
 			policy: this.policy,
 			loader: this.loader,
@@ -474,7 +485,7 @@ class Passage {
 		}
 		const { resource, keys } = check.fields;
 		this.enforceFields(target.facts, resource, keys);
-		const underlying = UNDERLYING[resource];
+		const underlying = UNDERNEATH[resource];
 		if (underlying !== undefined) {
 			// An update through Command changes the members of the object underneath its members stand
 			// for; where a ticket is (its teamspace, its releases) changes by the verbs of a task's projects.

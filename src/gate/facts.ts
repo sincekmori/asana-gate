@@ -160,6 +160,10 @@ const CONTAINER_MEMBERS: Partial<
 	// A project membership names its project `parent` when compact and `project` when full (verified live).
 	project_membership: { members: ["parent", "project"], types: ["project"] },
 	command_coding_agent_session: { members: ["target"], types: ["command_ticket", "command_todo"] },
+	command_membership: {
+		members: ["parent"],
+		types: ["command_teamspace", "command_release", "command_ticket"],
+	},
 };
 
 /**
@@ -543,6 +547,16 @@ class FactsLoader {
 		return this.load(type, gid);
 	}
 
+	/**
+	 * The gid of the Command ticket a short ID (`ENG-42`) names in a
+	 * workspace, as Command reads it; `undefined` when it names none.
+	 */
+	public ticketGid(shortId: string, workspace: string): Promise<string | undefined> {
+		return this.once(`short_id:${workspace}:${shortId}`, () =>
+			this.lookUpTicket(shortId, workspace),
+		);
+	}
+
 	/** Members of an object of `type` as its own read answers them (Command's, for what only it tells); `undefined` when Asana reports it missing. */
 	public readFields(
 		type: Resource,
@@ -922,6 +936,26 @@ class FactsLoader {
 		const key = askedKey(type, gid, fields);
 		if (!this.asked.has(key) && "name" in object && this.carries(type, object)) {
 			this.asked.set(key, Promise.resolve(object));
+		}
+	}
+
+	/** Asks Command for the ticket a short ID names in a workspace ({@link ticketGid}). */
+	private async lookUpTicket(shortId: string, workspace: string): Promise<string | undefined> {
+		const path = objectPath("command_ticket");
+		if (path === undefined || !isPathSegment(shortId)) {
+			return undefined;
+		}
+		try {
+			const ticket = await this.client.get<AsanaObject>(`${path}/${encodeURIComponent(shortId)}`, {
+				workspace,
+				opt_fields: ["gid"],
+			});
+			return stringOf(ticket.gid);
+		} catch (error) {
+			if (isAbsent(error)) {
+				return undefined;
+			}
+			throw error;
 		}
 	}
 

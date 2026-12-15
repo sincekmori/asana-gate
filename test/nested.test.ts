@@ -138,6 +138,25 @@ describe("the objects a request names", () => {
 		expect(fake.calls.filter((call) => call.method === "PUT")).toStrictEqual([]);
 	});
 
+	it("refuses every object of a type the policy does not model, which it cannot judge", async () => {
+		const { fake, gate } = setupGate(POLICY);
+		const set = (takes: readonly string[]): ReturnType<typeof gate.execute> =>
+			gate.execute({
+				method: "PUT",
+				path: "/tasks/101",
+				body: { custom_fields: { [customField(fake, "reference", { takes })]: "105" } },
+			});
+		// Product-specific sources such as Command's tickets, beside the generic ones or alone.
+		const [alone, beside] = await Promise.all([set(["commandticket"]), set(["task", "contact"])]);
+
+		expect([alone.status, message(alone.body)]).toStrictEqual([
+			404,
+			"object: Not a recognized ID: 105",
+		]);
+		expect(beside.status).toBe(200);
+		expect(fake.calls.filter((call) => call.method === "PUT")).toHaveLength(1);
+	});
+
 	it("takes visible objects, named by one gid or a list of them", async () => {
 		const { fake, gate } = setupGate(POLICY);
 		const field = refer(fake, []);
