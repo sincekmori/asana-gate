@@ -62,6 +62,7 @@ const COMMAND_READS = {
 	command_release: "getCommandRelease",
 	command_ticket: "getCommandTicket",
 	command_todo: "getCommandTodo",
+	command_membership: "getCommandMembership",
 	command_coding_agent_session: "getCommandCodingAgentSession",
 } as const satisfies Partial<Record<Resource, OperationId>>;
 

@@ -71,6 +71,7 @@ const RESOURCE_VERBS = {
 	command_release: ["read", "create", "update", "delete"],
 	command_ticket: ["read", "create", "update", "delete"],
 	command_todo: ["read", "create", "update", "delete"],
+	command_membership: ["read", "create", "update", "delete"],
 	command_label: ["create", "delete"],
 	command_coding_agent: ["read"],
 	command_coding_agent_session: ["read", "create"],
@@ -194,13 +195,27 @@ function underlyingOf(resource: Resource): Resource {
 }
 
 /**
+ * Per resource of Command's, the resource of the object underneath in what a
+ * policy says: an action on one needs the action of the same verb on it
+ * ({@link underlyingAction}), and what the policy says of its members holds
+ * for those that stand for them. Those of {@link UNDERLYING}, and Command's
+ * memberships, which Asana answers as memberships: they live in their
+ * teamspace, release or ticket as a membership lives in its parent, rather
+ * than being placed as another object.
+ */
+const UNDERNEATH: Readonly<Partial<Record<Resource, Resource>>> = {
+	...UNDERLYING,
+	command_membership: "membership",
+};
+
+/**
  * The action of the same verb on the object underneath an object of
  * Command's (`command_ticket:update` stands for `task:update`), which must be
  * allowed as well: what is done to one is done to the other.
  */
 function underlyingAction(action: Action): Action | undefined {
 	const at = action.indexOf(":");
-	const underlying = UNDERLYING[action.slice(0, at) as Resource];
+	const underlying = UNDERNEATH[action.slice(0, at) as Resource];
 	const beneath = underlying === undefined ? undefined : `${underlying}:${action.slice(at + 1)}`;
 	return beneath !== undefined && isAction(beneath) ? beneath : undefined;
 }
@@ -263,6 +278,7 @@ export {
 	UNDERLYING,
 	underlyingAction,
 	underlyingOf,
+	UNDERNEATH,
 	VERB_TIERS,
 	verbOf,
 };

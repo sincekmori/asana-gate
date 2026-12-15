@@ -20,7 +20,7 @@ const readTwice = (): string[] => {
 describe("object operations", () => {
 	it("reads each resource by gid through one operation", () => {
 		expect(readTwice()).toStrictEqual([]);
-		expect(Object.keys(READ_OPERATIONS)).toHaveLength(45);
+		expect(Object.keys(READ_OPERATIONS)).toHaveLength(46);
 		expect([READ_OPERATIONS.task, READ_OPERATIONS.status_update]).toStrictEqual([
 			"getTask",
 			"getStatus",
@@ -28,8 +28,9 @@ describe("object operations", () => {
 		// Command's objects are read under `/command`, which no `/<resource>s/{gid}` path tells.
 		expect([
 			READ_OPERATIONS.command_ticket,
+			READ_OPERATIONS.command_membership,
 			READ_OPERATIONS.command_coding_agent_session,
-		]).toStrictEqual(["getCommandTicket", "getCommandCodingAgentSession"]);
+		]).toStrictEqual(["getCommandTicket", "getCommandMembership", "getCommandCodingAgentSession"]);
 	});
 
 	it("maps a resource_type to a resource the gate can judge from a gid alone", () => {

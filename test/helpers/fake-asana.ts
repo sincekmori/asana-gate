@@ -1611,6 +1611,19 @@ const named = (type: string, object: Json): Json => ({
 	name: object.name,
 });
 
+/** A Command membership, kept as `command_membership` and answered as Asana does: a membership of its subtype. */
+function membershipView(membership: Json): Json {
+	const parent = isObject(membership.parent) ? membership.parent : {};
+	return {
+		gid: membership.gid,
+		resource_type: "membership",
+		resource_subtype: `${String(parent.resource_type)}_membership`,
+		parent,
+		member: membership.member,
+		access_level: membership.access_level,
+	};
+}
+
 /**
  * Command's operations, as views of the objects underneath: a teamspace and a
  * release are projects marked `command:teamspace` and `command:release` in
@@ -1710,6 +1723,49 @@ function commandHandlers(world: World): Partial<Record<OperationId, Handler>> {
 			.filter((label) => gidOf(label.teamspace) === project.gid)
 			.map((label) => refTo(label)),
 	});
+	/**
+	 * The ticket a request names, by its gid or by its short ID (`T-<gid>` for
+	 * one in a teamspace), which only the workspace the query names resolves.
+	 */
+	const ticketNamed = (given: string | undefined, query: URLSearchParams): Json => {
+		const short = /^T-(?<gid>\d+)$/u.exec(given ?? "");
+		if (short === null) {
+			return marked("ticket", "task", given);
+		}
+		const workspace = query.get("workspace");
+		if (workspace === null) {
+			refuse(error(400, "workspace: Required when ticket_gid is a short ID"));
+		}
+		const task = marked("ticket", "task", short.groups?.gid);
+		const resolves = gidOf(task.workspace) === workspace && homes(task, "teamspace").length > 0;
+		return resolves ? task : refuse(notFound("ticket", given ?? ""));
+	};
+	/** The teamspace, release or ticket a gid is, as Command names it; a 404 for anything else. */
+	const commandParent = (gid: string | undefined): Json => {
+		const kinds = [
+			["teamspace", "project"],
+			["release", "project"],
+			["ticket", "task"],
+		] as const;
+		const kind = kinds.find(([marking]) => isMarked(marking, gid));
+		return kind === undefined
+			? refuse(notFound("parent", gid ?? ""))
+			: named(`command_${kind[0]}`, world.lookup(kind[1], gid));
+	};
+	const commandMembership = (gid: string | undefined): Json =>
+		store.get("command_membership", gid ?? "") ?? refuse(notFound("membership", gid ?? ""));
+	/** A ticket's members are its task's followers too: added with the membership, taken off with it. */
+	const follow = (membership: Json, following: boolean): void => {
+		const parent = isObject(membership.parent) ? membership.parent : {};
+		const member = gidOf(membership.member);
+		if (parent.resource_type !== "command_ticket" || member === undefined) {
+			return;
+		}
+		const task = world.lookup("task", gidOf(parent));
+		const others = gidsIn(task.followers).filter((gid) => gid !== member);
+		const followers = following ? [...others, member] : others;
+		task.followers = followers.map((gid) => ref("user", gid));
+	};
 	const ticketsOf = (teamspace: Json, query: URLSearchParams): Json[] => {
 		const releases = new Set(commaList(query.get("releases")));
 		return world
@@ -1722,8 +1778,8 @@ function commandHandlers(world: World): Partial<Record<OperationId, Handler>> {
 			);
 	};
 	return {
-		getCommandTicket: ({ params }) => ({
-			one: ticketView(marked("ticket", "task", params.ticket_gid)),
+		getCommandTicket: ({ params, query }) => ({
+			one: ticketView(ticketNamed(params.ticket_gid, query)),
 		}),
 		getCommandTeamspace: ({ params }) => ({
 			one: teamspaceView(marked("teamspace", "project", params.teamspace_gid)),
@@ -1850,6 +1906,51 @@ function commandHandlers(world: World): Partial<Record<OperationId, Handler>> {
 			return { one: todoView(task), status: 201 };
 		},
 		getCommandTodo: ({ params }) => ({ one: todoView(marked("todo", "task", params.todo_gid)) }),
+		getCommandMemberships: ({ query }): Answer => {
+			const parent = commandParent(query.get("parent") ?? undefined);
+			return {
+				many: store
+					.all("command_membership")
+					.filter((membership) => gidOf(membership.parent) === parent.gid)
+					.filter((membership) => [null, gidOf(membership.member)].includes(query.get("member")))
+					.map((membership) => membershipView(membership)),
+			};
+		},
+		createCommandMembership: ({ data }): Answer => {
+			const parent = commandParent(gidOf(data.parent));
+			const ticket = parent.resource_type === "command_ticket";
+			const user = store.get("user", gidOf(data.member) ?? "");
+			const member = user ?? world.lookup("team", gidOf(data.member));
+			if (ticket && user === undefined) {
+				refuse(error(400, "member: Tickets accept users only"));
+			}
+			const membership = store.put({
+				gid: world.newGid(),
+				resource_type: "command_membership",
+				parent,
+				member: refTo(member),
+				access_level: ticket ? null : (data.access_level ?? "editor"),
+			});
+			follow(membership, true);
+			return { one: membershipView(membership), status: 201 };
+		},
+		getCommandMembership: ({ params }) => ({
+			one: membershipView(commandMembership(params.membership_gid)),
+		}),
+		updateCommandMembership: ({ params, data }): Answer => {
+			const membership = commandMembership(params.membership_gid);
+			if (isObject(membership.parent) && membership.parent.resource_type === "command_ticket") {
+				refuse(error(400, "invalid_access_level"));
+			}
+			membership.access_level = data.access_level;
+			return { one: membershipView(membership) };
+		},
+		deleteCommandMembership: ({ params }): Answer => {
+			const membership = commandMembership(params.membership_gid);
+			follow(membership, false);
+			store.delete("command_membership", String(membership.gid));
+			return { one: {} };
+		},
 		createCommandCodingAgentSession: ({ data }): Answer => {
 			const target = world.lookup("task", gidOf(data.target));
 			if (!isMarked("ticket", target.gid) && !isMarked("todo", target.gid)) {
@@ -2096,8 +2197,9 @@ function seed(world: World): void {
  * 12, section 38); releases 25 (v1, section 36) and 26 (v2, section 37), both
  * linked to 24; tickets 108 (in 24 and 25, label 43, waiting on the secret
  * task 102), 109 (in 24 and in the Secret project 23) and 110 (in release 25
- * alone); to-do 111 of ticket 108; label 43 (Bug bash) of teamspace 24; and
- * coding agent 55 (Cursor) in workspace 1.
+ * alone); to-do 111 of ticket 108; label 43 (Bug bash) of teamspace 24;
+ * coding agent 55 (Cursor) in workspace 1; and Bob's memberships 61 of
+ * teamspace 24 (an editor) and 62 of ticket 108, which he follows.
  */
 function seedCommand(world: World): void {
 	const objects: Json[] = [
@@ -2112,6 +2214,7 @@ function seedCommand(world: World): void {
 		taskSeed("108", "Fix login", {
 			memberships: [membership("24", "35"), membership("25", "36")],
 			dependencies: [ref("task", "102")],
+			followers: [ref("user", "52")],
 		}),
 		taskSeed("109", "Rotate keys", {
 			memberships: [membership("24", "35"), membership("23", "34")],
@@ -2130,6 +2233,20 @@ function seedCommand(world: World): void {
 			resource_type: "command_coding_agent",
 			name: "Cursor",
 			workspace: ref("workspace", "1"),
+		},
+		{
+			gid: "61",
+			resource_type: "command_membership",
+			parent: { ...ref("command_teamspace", "24"), name: "Platform space" },
+			member: ref("user", "52"),
+			access_level: "editor",
+		},
+		{
+			gid: "62",
+			resource_type: "command_membership",
+			parent: { ...ref("command_ticket", "108"), name: "Fix login" },
+			member: ref("user", "52"),
+			access_level: null,
 		},
 	];
 	for (const object of objects) {

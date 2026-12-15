@@ -271,10 +271,11 @@ Marks tasks this task depends on; every referenced task must be visible.
 
 Command line: `asana-gate task add-dependencies <task_gid>`
 
-| Input          | Command-line form            | Required | Meaning |
-| -------------- | ---------------------------- | -------- | ------- |
-| `task_gid`     | `<task_gid>` (positional)    | yes      |         |
-| `dependencies` | `--dependencies <value,...>` | yes      |         |
+| Input             | Command-line form            | Required | Meaning                                                                                                                                                    |
+| ----------------- | ---------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task_gid`        | `<task_gid>` (positional)    | yes      |                                                                                                                                                            |
+| `dependencies`    | `--dependencies <value,...>` | yes      |                                                                                                                                                            |
+| `dependency_type` | `--dependency-type <string>` | no       | The type of the new links (default: finish_to_start); existing ones keep theirs; one of finish_to_start, finish_to_finish, start_to_start, start_to_finish |
 
 ## `asana_remove_task_dependencies` — Remove task dependencies
 
@@ -293,10 +294,11 @@ Marks tasks that depend on this task; every referenced task must be visible.
 
 Command line: `asana-gate task add-dependents <task_gid>`
 
-| Input        | Command-line form          | Required | Meaning |
-| ------------ | -------------------------- | -------- | ------- |
-| `task_gid`   | `<task_gid>` (positional)  | yes      |         |
-| `dependents` | `--dependents <value,...>` | yes      |         |
+| Input             | Command-line form            | Required | Meaning                                                                                                                                                    |
+| ----------------- | ---------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task_gid`        | `<task_gid>` (positional)    | yes      |                                                                                                                                                            |
+| `dependents`      | `--dependents <value,...>`   | yes      |                                                                                                                                                            |
+| `dependency_type` | `--dependency-type <string>` | no       | The type of the new links (default: finish_to_start); existing ones keep theirs; one of finish_to_start, finish_to_finish, start_to_start, start_to_finish |
 
 ## `asana_remove_task_dependents` — Remove task dependents
 

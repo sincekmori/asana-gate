@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { requestMembers } from "../catalog/members.ts";
-import { membersUnderneath, type Resource, STANDS_FOR, UNDERLYING } from "../catalog/resources.ts";
+import { membersUnderneath, type Resource, STANDS_FOR, UNDERNEATH } from "../catalog/resources.ts";
 import { REFERENCE_MEMBERS } from "../policy/compile-values.ts";
 import {
 	applyApplication,
@@ -122,7 +122,7 @@ function inForce(scope: Scope, target: ShapeTarget): InForce {
 		required: [...(effective.require.get(resource) ?? [])].filter(([key]) => reaches(key)),
 		problems: [],
 	};
-	const underlying = UNDERLYING[resource];
+	const underlying = UNDERNEATH[resource];
 	if (underlying === undefined) {
 		return own;
 	}
@@ -243,7 +243,7 @@ async function referencesIn(
 function redactObject(scope: Scope, resource: Resource, object: Body): Body {
 	const { redact } = constraintsFor(scope.policy, scope.facts);
 	const own = redact.get(resource);
-	const underlying = UNDERLYING[resource];
+	const underlying = UNDERNEATH[resource];
 	const beneath = underlying === undefined ? undefined : redact.get(underlying);
 	if ((own?.size ?? 0) === 0 && (beneath?.size ?? 0) === 0) {
 		return object;

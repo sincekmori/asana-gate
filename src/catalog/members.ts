@@ -38,6 +38,7 @@ const WRITE_OPERATIONS: Partial<Record<Resource, readonly OperationId[]>> = {
 	command_release: ["createCommandRelease", "updateCommandRelease"],
 	command_ticket: ["createCommandTicket", "updateCommandTicket"],
 	command_todo: ["createCommandTodo", "updateCommandTodo"],
+	command_membership: ["createCommandMembership", "updateCommandMembership"],
 	command_label: ["createCommandLabel"],
 	command_coding_agent_session: ["createCommandCodingAgentSession"],
 };
@@ -55,29 +56,41 @@ function requestMembers(resource: Resource): ReadonlySet<string> | undefined {
 }
 
 /**
- * Operations that change members of a resource its update operation does not
- * take; they are checked against the `fields` allowlist of its update
- * (`POST /tasks/{gid}/addDependencies` changes a task's `dependencies`).
+ * Operations that change a member of a resource its update operation does
+ * not take, and that member; they are checked against the `fields`
+ * allowlist of its update (`POST /tasks/{gid}/addDependencies` changes a
+ * task's `dependencies`). The rest of such a request describes the change of
+ * that member, as `dependency_type` gives new dependencies their type, so
+ * the allowlist judges the member alone.
  */
-const LINK_OPERATIONS: Partial<Record<Resource, readonly OperationId[]>> = {
-	task: [
-		"addDependenciesForTask",
-		"removeDependenciesForTask",
-		"addDependentsForTask",
-		"removeDependentsForTask",
-	],
-	command_release: [
-		"addCommandReleaseDependencies",
-		"removeCommandReleaseDependencies",
-		"addCommandReleaseDependents",
-		"removeCommandReleaseDependents",
-	],
+const LINK_OPERATIONS: Partial<Record<Resource, Readonly<Partial<Record<OperationId, string>>>>> = {
+	task: {
+		addDependenciesForTask: "dependencies",
+		removeDependenciesForTask: "dependencies",
+		addDependentsForTask: "dependents",
+		removeDependentsForTask: "dependents",
+	},
+	command_release: {
+		addCommandReleaseDependencies: "dependencies",
+		removeCommandReleaseDependencies: "dependencies",
+		addCommandReleaseDependents: "dependents",
+		removeCommandReleaseDependents: "dependents",
+	},
 };
+
+/** The member a link operation changes ({@link LINK_OPERATIONS}); `undefined` for any other operation. */
+function linkedMember(id: OperationId): string | undefined {
+	return Object.values(LINK_OPERATIONS)
+		.map((operations) => operations?.[id])
+		.find((member) => member !== undefined);
+}
 
 /** The members a `fields` allowlist of `resource` may name: its request members and those its link operations change. */
 function updatableMembers(resource: Resource): ReadonlySet<string> | undefined {
 	const members = requestMembers(resource);
-	const linked = (LINK_OPERATIONS[resource] ?? []).flatMap((id) => OPERATIONS[id].bodyParams);
+	const linked = Object.values(LINK_OPERATIONS[resource] ?? {}).filter(
+		(member) => member !== undefined,
+	);
 	return members === undefined ? undefined : new Set([...members, ...linked]);
 }
 
@@ -97,4 +110,4 @@ function responseMembers(resource: Resource): ReadonlySet<string> | undefined {
 	return names.size > 0 ? names : undefined;
 }
 
-export { requestMembers, responseMembers, updatableMembers };
+export { linkedMember, requestMembers, responseMembers, updatableMembers };

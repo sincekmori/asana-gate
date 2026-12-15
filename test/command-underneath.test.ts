@@ -108,6 +108,22 @@ describe("what a policy says of the task or the project underneath", () => {
 			400,
 			"asana-gate: the command_ticket does not satisfy the policy: task.tags is set by the policy, and Command does not take it",
 		]);
+
+		// A ticket's due date is its task's.
+		const dated = commandGate(`${ALL}  - require: { task: { due_on: true } }\n`);
+		const undated = await dated.gate.execute(NEW_TICKET);
+
+		expect([undated.status, message(undated.body)]).toStrictEqual([
+			400,
+			"asana-gate: the command_ticket does not satisfy the policy: due_on is required",
+		]);
+
+		const due = await dated.gate.execute({
+			...NEW_TICKET,
+			body: { ...NEW_TICKET.body, due_on: "2026-12-24" },
+		});
+
+		expect(due.status).toBe(201);
 	});
 
 	it("holds an update through Command to the fields allowlist of the object", async () => {
