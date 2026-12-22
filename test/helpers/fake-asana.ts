@@ -1576,6 +1576,8 @@ function otherHandlers(world: World): Partial<Record<OperationId, Handler>> {
 				is_guest: false,
 				is_limited_access: false,
 			};
+			// Left out, `is_admin` leaves an existing member as they are.
+			membership.is_admin = data.is_admin ?? membership.is_admin;
 			return { one: store.put(membership) };
 		},
 		removeUserForTeam: ({ params, data }): Answer => {

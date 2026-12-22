@@ -47,6 +47,16 @@ const remove = (gate: Gate, field: string): ReturnType<Gate["execute"]> =>
 		body: { custom_field: field },
 	});
 
+/** A policy that lets an agent read everything and do `actions` besides. */
+const allowing = (actions: string): string => `version: 1\nrules:\n  - allow: [read, ${actions}]\n`;
+
+/** Adds user 52 to team 12, with what `member` says of them there. */
+const addToTeam = (
+	gate: Gate,
+	member: Readonly<Record<string, unknown>> = {},
+): ReturnType<Gate["execute"]> =>
+	gate.execute({ method: "POST", path: "/teams/12/addUser", body: { user: "52", ...member } });
+
 /**
  * The statuses of creating a record in table 91 and of searching the records
  * of that table, when the policy allows `reads` besides creating and reading
@@ -215,5 +225,42 @@ rules:
 		await expect(
 			gate.execute({ method: "GET", path: `/custom_fields/${local}` }),
 		).resolves.toMatchObject({ status: 404 });
+	});
+
+	it("needs team:manage_admins for the is_admin of a team member, whatever it says", async () => {
+		const { fake, gate } = setupGate(allowing("team:manage_members"));
+		const refused = await Promise.all(
+			[true, false, null].map((is_admin) => addToTeam(gate, { is_admin })),
+		);
+		const refusal = "asana-gate: team:manage_admins is not permitted on team 12";
+
+		expect(refused.map(({ status, body }) => [status, message(body)])).toStrictEqual([
+			[403, refusal],
+			[403, refusal],
+			[403, refusal],
+		]);
+		expect(fake.calls.filter((call) => call.method === "POST")).toHaveLength(0);
+
+		const added = await addToTeam(gate);
+
+		expect([added.status, data(added.body).is_admin]).toStrictEqual([200, false]);
+	});
+
+	it("makes a team member an admin and no longer one with team:manage_admins, which adds nobody alone", async () => {
+		const { gate } = setupGate(allowing("team:manage_members, team:manage_admins"));
+		const adminAfter = async (member?: Readonly<Record<string, unknown>>): Promise<unknown> => {
+			const response = await addToTeam(gate, member);
+			return data(response.body).is_admin;
+		};
+
+		await expect(adminAfter({ is_admin: true })).resolves.toBe(true);
+		await expect(adminAfter()).resolves.toBe(true);
+		await expect(adminAfter({ is_admin: false })).resolves.toBe(false);
+
+		const alone = setupGate(allowing("team:manage_admins"));
+		const refused = await addToTeam(alone.gate, { is_admin: true });
+
+		expect(refused.status).toBe(403);
+		expect(message(refused.body)).toContain("team:manage_members is not permitted on team 12");
 	});
 });
