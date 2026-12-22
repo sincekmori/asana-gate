@@ -531,14 +531,16 @@ const TOOLS: readonly AnyToolSpec[] = [
 		cli: { noun: "task", verb: "list" },
 		title: "List tasks",
 		description:
-			"Lists tasks in a project, a section, with a tag, or assigned to a user (one of project, section, tag or assignee is required). Each task carries allowed_actions.",
+			"Lists the tasks in a project, in a section, with a tag or assigned to a user: give exactly one of project, section, tag and assignee (asana_search_tasks combines conditions). Each task carries allowed_actions.",
 		readOnly: true,
 		input: z.object({
 			project: Gid.optional(),
 			section: Gid.optional(),
 			tag: Gid.optional(),
-			assignee: z.string().optional().describe('User gid, email or "me" (needs workspace)'),
-			workspace: Workspace,
+			assignee: z.string().optional().describe('User gid, email or "me"'),
+			workspace: Workspace.describe(
+				"Workspace gid, with assignee only; without it, the workspace of the token's user when the policy shows only one",
+			),
 			completed_since: z
 				.string()
 				.optional()
@@ -948,7 +950,8 @@ const TOOLS: readonly AnyToolSpec[] = [
 		operation: "createProject",
 		cli: { noun: "project", verb: "create" },
 		title: "Create project",
-		description: "Creates a project in the workspace (and a team, in organizations).",
+		description:
+			"Creates a project in the workspace, and in a team when one is given (optional in organizations too).",
 		input: z.object({
 			...projectFields,
 			name: z.string(),

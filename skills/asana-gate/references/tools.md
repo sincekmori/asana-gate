@@ -43,7 +43,7 @@ Command line: `asana-gate task search`
 
 ## `asana_list_tasks` — List tasks (read-only)
 
-Lists tasks in a project, a section, with a tag, or assigned to a user (one of project, section, tag or assignee is required). Each task carries allowed_actions.
+Lists the tasks in a project, in a section, with a tag or assigned to a user: give exactly one of project, section, tag and assignee (asana_search_tasks combines conditions). Each task carries allowed_actions.
 
 Command line: `asana-gate task list`
 
@@ -52,8 +52,8 @@ Command line: `asana-gate task list`
 | `project`         | `--project <string>`         | no       |                                                                                                                       |
 | `section`         | `--section <string>`         | no       |                                                                                                                       |
 | `tag`             | `--tag <string>`             | no       |                                                                                                                       |
-| `assignee`        | `--assignee <string>`        | no       | User gid, email or "me" (needs workspace)                                                                             |
-| `workspace`       | `--workspace <string>`       | no       | Workspace gid; without it, the workspace of the token's user when the policy shows only one                           |
+| `assignee`        | `--assignee <string>`        | no       | User gid, email or "me"                                                                                               |
+| `workspace`       | `--workspace <string>`       | no       | Workspace gid, with assignee only; without it, the workspace of the token's user when the policy shows only one       |
 | `completed_since` | `--completed-since <string>` | no       | ISO date-time, or "now" for incomplete tasks only                                                                     |
 | `modified_since`  | `--modified-since <string>`  | no       | ISO 8601 date-time                                                                                                    |
 | `limit`           | `--limit <number>`           | no       | Page size (1-100)                                                                                                     |
@@ -465,7 +465,7 @@ Command line: `asana-gate project get <project_gid>`
 
 ## `asana_create_project` — Create project
 
-Creates a project in the workspace (and a team, in organizations).
+Creates a project in the workspace, and in a team when one is given (optional in organizations too).
 
 Command line: `asana-gate project create`
 

@@ -38,7 +38,7 @@ const RESOURCE_VERBS = {
 	goal: ["read", "create", "update", "delete"],
 	goal_relationship: ["read", "create", "update", "delete"],
 	membership: ["read", "create", "update", "delete"],
-	team: ["read", "create", "update", "manage_members"],
+	team: ["read", "create", "update", "manage_members", "manage_admins"],
 	team_membership: ["read"],
 	workspace: ["read", "update", "manage_members"],
 	workspace_membership: ["read"],
@@ -144,7 +144,7 @@ const VERB_TIERS = {
 		"reorder",
 		"trigger",
 	]),
-	admin: new Set<Verb>(["delete", "archive", "manage_members"]),
+	admin: new Set<Verb>(["delete", "archive", "manage_members", "manage_admins"]),
 } as const;
 
 /**

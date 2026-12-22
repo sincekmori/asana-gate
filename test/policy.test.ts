@@ -233,6 +233,10 @@ describe("parsePolicy", () => {
 	});
 });
 
+/** The actions of `group` that manage who is a member, or an admin, of something. */
+const managing = (group: "write" | "admin"): string[] =>
+	expandGroup(group).filter((action) => action.includes(":manage_"));
+
 describe("action patterns", () => {
 	it("expands groups by verb tier", () => {
 		expect(expandGroup("read")).toContain("task:read");
@@ -246,6 +250,17 @@ describe("action patterns", () => {
 		expect(expandGroup("modify")).not.toContain("task:read");
 		expect(expandGroup("modify")).toContain("task:delete");
 		expect(expandGroup("modify")).toContain("project:manage_members");
+	});
+
+	it("leaves managing members, and who is an admin of a team, to admin", () => {
+		expect(managing("write")).toStrictEqual([]);
+		expect(managing("admin")).toStrictEqual([
+			"project:manage_members",
+			"portfolio:manage_members",
+			"team:manage_members",
+			"team:manage_admins",
+			"workspace:manage_members",
+		]);
 	});
 
 	it("covers the explicit-only actions with groups and wildcards when restricting", () => {

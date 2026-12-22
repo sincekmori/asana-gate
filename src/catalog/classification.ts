@@ -1175,6 +1175,24 @@ const portfolioItemRule = actOn({
 	shaping: "opaque",
 });
 
+/**
+ * `POST /teams/{gid}/addUser`. `is_admin` says whether the user is an admin of
+ * the team, and changes that for one who is a member already, so a body that
+ * names it needs `manage_admins` as well. Its value does not matter: `false`
+ * takes adminship away from a member who has it.
+ */
+const addTeamMemberRule = make(
+	{ resource: "team", verb: "manage_members", scope: "path" },
+	async (ctx) => {
+		const target = await ctx.anchor("team", pathGid(ctx));
+		const actions = [actionOf("team", "manage_members")];
+		if (ctx.body.is_admin !== undefined) {
+			actions.push(actionOf("team", "manage_admins"));
+		}
+		return { checks: [{ target, actions }], response: RAW };
+	},
+);
+
 /** `POST /projects/{gid}/sections/insert`: reorder a visible section of the project. */
 const insertSectionRule = actOn({
 	on: "project",
@@ -2556,7 +2574,7 @@ const RULES = {
 		scope: "filter",
 	}),
 	getTeamsForUser: forUserRule("team", { workspaceQuery: "organization" }),
-	addUserForTeam: actOn({ on: "team", verb: "manage_members" }),
+	addUserForTeam: addTeamMemberRule,
 	removeUserForTeam: actOn({ on: "team", verb: "manage_members" }),
 	getUsersForTeam: listUnder({ under: "team", items: "user", shared: true }),
 	// Time periods
