@@ -582,7 +582,7 @@ Some behaviors worth knowing:
 - A custom field defined in place on a project is local to it (`is_global_to_workspace: false`) and is gone once taken off again; one defined in place on a table becomes a field of the workspace's library, and a goal refuses one ("Cannot add non-global custom fields to this object.").
 - `POST /projects/{gid}/saveAsTemplate` needs `team` (or `workspace` outside an organization), and the template lives in that team.
 - A goal created through `POST /goals` is `public_to_workspace`, as the request has no privacy member, and it needs a `time_period`.
-- Asana's reference says that a goal's stories are served in the goal's list alone and that `GET /stories/{gid}` answers 404 for one; the gate reads a story to learn what it is on, so it answers 404 to an update or a delete of a goal's story too.
+- Asana's OpenAPI definition says that a goal's stories are served in the goal's list alone and that `GET /stories/{gid}` answers 404 for one; the gate reads a story to learn what it is on, so it answers 404 to an update or a delete of a goal's story too.
 - Creating, updating or deleting budgets and rates answered that it needs the timesheets and budgets add-on, in a paid organization without it.
 - Batch actions carry query parameters in `data`, not in `relative_path`.
 - The Search API, custom fields, portfolios, goals, task dependencies, milestones, and tables and records are unavailable on free workspaces (402); the gate passes such responses through.
