@@ -50,7 +50,7 @@ jobs:
       # pinned and Dependabot moves it.
       - name: Create Version PR or publish to npm
         id: changesets
-        uses: changesets/action@v2.1.2
+        uses: changesets/action@v2.2.0
         with:
           version-script: pnpm run version
           publish-script: pnpm run release
