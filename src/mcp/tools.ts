@@ -242,7 +242,7 @@ const fieldSetting = {
 const CreateTaskInput = NewTask
 	// A section belongs to a project; without one the task would silently land outside it.
 	.refine((task) => task.section === undefined || (task.projects?.length ?? 0) > 0, {
-		message: "section needs projects: give the section's project first",
+		error: "section needs projects: give the section's project first",
 		path: ["section"],
 	});
 
